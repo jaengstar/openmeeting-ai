@@ -209,7 +209,8 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     assert len(server.plan.prompts)==2 and not errors and not external
     # Exercise the actual synthesis and PCM conversion with a mock room.
     import shutil
-    if shutil.which("espeak-ng"):
+    import tts
+    if isinstance(tts.provider, tts.MacVoice) or shutil.which("espeak-ng"):
         from meet_bridge import Bridge
         server.participant = Bridge("mock")
         room = b.new_page()

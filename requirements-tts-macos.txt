@@ -1,0 +1,8 @@
+# Python bridge to the Korean voice built into macOS. Keep the versions together:
+# CoreMedia 13.1 wheels fail to load libswiftCoreMedia on macOS 15 (Intel).
+pyobjc-core==12.2.2
+pyobjc-framework-AVFoundation==12.2.2
+pyobjc-framework-Cocoa==12.2.2
+pyobjc-framework-CoreAudio==12.2.2
+pyobjc-framework-CoreMedia==12.2.2
+pyobjc-framework-Quartz==12.2.2

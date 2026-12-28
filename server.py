@@ -137,7 +137,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({}, 403)
         if self.path == "/tts":
             import tts
-            return tts.serve(self, tts.EspeakNG())
+            return tts.serve(self, tts.provider)
         if self.path.startswith("/participant/"):
             from meet_bridge import handle
             return handle(self)
@@ -215,6 +215,8 @@ if __name__ == "__main__":
             if not webbrowser.open(url + "/#connect=" + server.plan.key):
                 raise SystemExit("Open this mode on a desktop with a default browser.")
             print("ChatGPT 연결은 자동으로 열린 탭에서만 사용할 수 있습니다.", flush=True)
+        import tts
+        threading.Thread(target=tts.prepare, daemon=True).start()
         print(url, flush=True)
         try:
             server.serve_forever()
