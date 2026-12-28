@@ -1,13 +1,14 @@
 """Single-user loopback server. Only accept audio from the local project page."""
 import argparse
 import io
+import wave
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent / "web"
-ASSETS = {"/": ("index.html", "text/html"), "/context.js": ("context.js", "text/javascript"),
+ASSETS = {"/voice.js": ("voice.js", "text/javascript"), "/": ("index.html", "text/html"), "/context.js": ("context.js", "text/javascript"),
           "/app.js": ("app.js", "text/javascript")}
 
 
@@ -24,7 +25,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
-                         "style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; "
+                         "style-src 'unsafe-inline'; connect-src 'self'; worker-src 'self'; frame-ancestors 'none'; "
                          "base-uri 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(data)
@@ -50,7 +51,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return self.reply({}, 400)
-        if self.headers.get_content_type() != "audio/webm" or not 0 < length <= 512_000:
+        if self.headers.get_content_type() != "audio/x-pcm" or length % 2 or not 0 < length <= 256_000:
             return self.reply({}, 400)
         if not self.server.lock.acquire(blocking=False):
             return self.reply({}, 429)
@@ -59,7 +60,11 @@ class Handler(BaseHTTPRequestHandler):
             blob = self.rfile.read(length)
             if len(blob) != length:
                 return self.reply({}, 400)
-            text = self.server.transcribe(blob)
+            audio = io.BytesIO()
+            with wave.open(audio,"wb") as wav:
+                wav.setparams((1, 2, 16000, 0, "NONE", ""))
+                wav.writeframes(blob)
+            text = self.server.transcribe(audio.getvalue())
         except Exception:
             return self.reply({}, 422)
         finally:

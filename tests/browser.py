@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 
 calls = []
 def fake_stt(data):
-    assert data.startswith(b'\x1aE\xdf\xa3')
+    assert data.startswith(b'RIFF')
     calls.append(len(data))
     return "주문 검증은 수요일입니다."
 
@@ -24,7 +24,7 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     page.add_init_script("""navigator.mediaDevices.getDisplayMedia=async () => {
       const sound = new AudioContext();
       const oscillator=sound.createOscillator(), sink=sound.createMediaStreamDestination();
-      oscillator.connect(sink); oscillator.start();
+      oscillator.connect(sink); oscillator.start(); oscillator.stop(sound.currentTime+1);
       const video=document.createElement("canvas").captureStream(1).getVideoTracks()[0];
       video.getSettings=()=>({displaySurface:"browser"});
       return new MediaStream([video,...sink.stream.getTracks()]);
