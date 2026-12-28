@@ -1,93 +1,99 @@
 // No I/O here. Only the owner-facing UI can export a prompt.
-(function (root) {
-  "use strict";
-  const size = s => new TextEncoder().encode(s).length;
-  const clean = s => s.normalize("NFC").replace(/\s+/gu, " ").trim();
-  const norm = s => clean(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  const recent = /방금|직전|지금|마지막|최근|just now|last point/iu;
-  const stop = new Set("언제 어디 누가 무엇 어떻게 무슨 어떤 뭐야 뭐지 알려줘 알려 정리해 정리 요약 요약해 회의 내용 얘기 관련 우리 방금 지금 결정 했어 했지 됐어 됐지 했나요 하나요 인가요 the what when how where did was have".split(" "));
-  function terms(text) {
-    const keys = new Set();
-    for (let w of norm(text).split(" ")) {
-      if (w.length < 2 || stop.has(w)) continue;
-      if (/^[가-힣]{3,}$/u.test(w)) w = w.replace(/(?:에서는|으로|에서|까지|은|는|이|가|을|를|에|도|로|와|과)$/u, "");
-      if (stop.has(w)) continue;
-      keys.add(w);
-      if (/^[가-힣]+$/u.test(w)) {
-        for (let i = 0; i < w.length - 1; i++) keys.add(w.slice(i, i + 2));
+"use strict";
+const {documentFor, retrieve} = require("./search.js");
+const encoders = {
+  o200k_base: require("gpt-tokenizer/encoding/o200k_base"),
+  cl100k_base: require("gpt-tokenizer/encoding/cl100k_base")
+};
+const budgets = Object.freeze({direct:0, eco:50, balanced:150, deep:500});
+const size = s => new TextEncoder().encode(s).length;
+const clean = s => s.normalize("NFC").replace(/\s+/gu, " ").trim();
+const norm = s => clean(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const ordinary = {disallowedSpecial:new Set()};
+
+function profile(model) {
+  if (/^gpt-(?:3\.5|4(?:$|-))/.test(model)) return {encoding:"cl100k_base", known:true};
+  return {encoding:"o200k_base", known:/^(?:gpt-(?:4o|4\.1|4\.5|5)|o[134])(?:[.\-]|$)/.test(model)};
+}
+function count(s, model="gpt-4o") {
+  return encoders[profile(model).encoding].countTokens(s,ordinary);
+}
+
+class LocalMeeting {
+  #docs = [];
+  #active = false;
+  #seq = 0;
+  #copied = new Set();
+  #full = new Map();
+  start(consent) {
+    if (consent !== true) throw Error("consent required");
+    this.#active = true;
+  }
+  end() {
+    this.#active = false;
+    this.#docs = [];
+    this.#copied.clear();
+    this.#full.clear();
+    for (const encoder of Object.values(encoders)) encoder.clearMergeCache();
+  }
+  get active() { return this.#active; }
+  get lines() { return this.#docs.map(d=>d.line); }
+  add(text, source = "human") {
+    if (!this.active || source !== "human") return;
+    for (const part of text.split(/[\r\n]+|(?<=[.!?。])\s+/u)) {
+      const body = clean(part);
+      const key = norm(body);
+      if (!key || body.length > 2000 || key === this.#docs.at(-1)?.line.key) continue;
+      const line = Object.freeze({id:++this.#seq, body, key});
+      this.#docs.push(documentFor(line,this.#docs.at(-1)));
+      this.#full.clear();
+      if (this.#docs.length > 1200) {
+        this.#copied.delete(this.#docs.shift().line.id);
+        if (this.#docs[0].parent) this.#docs[0] = documentFor(this.#docs[0].line);
       }
     }
-    return keys;
   }
 
-  class LocalMeeting {
-    #lines = [];
-    #active = false;
-    #seq = 0;
-    start(consent) {
-      if (consent !== true) throw Error("consent required");
-      this.#active = true;
-    }
-    end() { this.#active = false; this.#lines = []; }
-    get active() { return this.#active; }
-    get lines() { return this.#lines.slice(); }
-    add(text, source = "human") {
-      if (!this.active || source !== "human") return;
-      for (const part of text.split(/[\r\n]+|(?<=[.!?。])\s+/u)) {
-        const body = clean(part);
-        const key = norm(body);
-        if (!key || body.length > 2000 || key === this.#lines.at(-1)?.key) continue;
-        this.#lines.push(Object.freeze({id: ++this.#seq, body, key}));
-        if (this.#lines.length > 1200) this.#lines.shift();
-      }
-    }
-
-    // Cap the complete addition, including the separator, never the question.
-    preview(question, {mode = "lean", manual = "", excluded = []} = {}) {
-      if (!this.active) throw Error("inactive meeting");
-      const q = question.trim();
-      const limits = {off: 0, lean: 180, wide: 480};
-      if (!q || !Object.hasOwn(limits, mode)) throw Error("invalid request");
-      const reference = manual.trim();
-      const cap = Math.min(limits[mode], reference ? Math.max(0, size(reference) - size(q)) : Infinity);
-      const wanted = terms(q);
-      const lines = this.#lines;
-      const docFreq = new Map();
-      const candidates = lines.map((line, idx) => {
-        const hits = [...terms(line.body)].filter(k => wanted.has(k));
-        for (const k of hits) docFreq.set(k, (docFreq.get(k) || 0) + 1);
-        return {line, hits, idx};
-      });
-      const ranked = candidates.filter(({line, hits, idx}) =>
-        !excluded.includes(line.id) && line.key !== norm(q) &&
-        (hits.length || (recent.test(q) && idx >= lines.length - 2))
-      ).map(({line, hits, idx}) => ({
-        ...line,
-        score: hits.reduce((s,k) => s + Math.log(1 + lines.length / docFreq.get(k)),0)
-          + (recent.test(q) ? 4 : 0.6) / (lines.length - idx)
-      })).sort((a,b) => b.score - a.score || b.id - a.id);
-      const picks = [];
-      const render = rows => rows.length
-        ? rows.map(x => x.body).join("\n") + "\n" + q
-        : q;
-      let skipped = 0;
-      for (const item of ranked) {
-        if (picks.length >= (mode === "wide" ? 3 : 1)) break;
-        if (picks.some(x => x.key === item.key)) continue;
-        if (size(render([...picks, item])) - size(q) > cap) {
-          skipped++;
-          // Don't silently replace an overlong latest correction with an older statement.
-          if (!picks.length) break;
-          continue;
-        }
-        picks.push(item);
-      }
-      picks.sort((a,b)=>a.id-b.id);
-      const prompt = render(picks);
-      const full = lines.length ? size(render(lines)) : size(q);
-      return {prompt, picks, skipped, cap, input: size(q), total: size(prompt),
-        extra: size(prompt) - size(q), full, manual: reference ? size(reference) : null};
-    }
+  // Only the user can know whether the paste destination retains earlier turns.
+  rememberCopy(picks) {
+    const ids = new Set(this.#docs.map(d=>d.line.id));
+    for (const line of picks) if (ids.has(line.id)) this.#copied.add(line.id);
   }
-  root.Meet = {LocalMeeting, size};
-})(globalThis);
+
+  preview(question, {mode="eco", model="gpt-4o", manual="", excluded=[], continuing=false} = {}) {
+    if (!this.active) throw Error("inactive meeting");
+    const q = question.trim();
+    if (!q || !Object.hasOwn(budgets,mode)) throw Error("invalid request");
+    const {encoding,known} = profile(model);
+    const tokens = s => count(s,model);
+    const input = tokens(q);
+    const reference = manual.trim() ? tokens(manual.trim()) : null;
+    const cap = Math.min(budgets[mode], reference===null ? Infinity : Math.max(0,reference-input));
+    const key = norm(q);
+    const docs = this.#docs.filter(d=>!excluded.includes(d.line.id) && d.line.key!==key);
+    const found = mode==="direct" ? [] : retrieve(docs,key);
+    const seen = new Set();
+    let reused = 0;
+    const relevant = found.filter(line=>{
+      if (excluded.includes(line.id) || seen.has(line.key)) return false;
+      seen.add(line.key);
+      if (continuing && this.#copied.has(line.id)) { reused++; return false; }
+      return !(" "+key+" ").includes(" "+line.key+" ");
+    });
+
+    const render = lines => [...lines.map(x=>x.body),q].join("\n");
+    // Measure the actual message including separators. Keep multi-part evidence atomic.
+    const candidate = render(relevant);
+    const proposed = candidate===q ? input : tokens(candidate);
+    const skipped = proposed-input > cap ? relevant.length : 0;
+    const picks = skipped ? [] : relevant;
+    const prompt = skipped ? q : candidate;
+    const total = skipped ? input : proposed;
+    // Clean lines end in a non-space. A newline before the next line is a BPE boundary.
+    if (!this.#full.has(encoding))
+      this.#full.set(encoding,tokens(this.lines.map(x=>x.body+"\n").join("")));
+    return {prompt,picks,skipped,reused,cap,input,total,extra:total-input,
+      full:this.#full.get(encoding)+input,manual:reference,encoding,known,model};
+  }
+}
+globalThis.Meet = {LocalMeeting,size,count,budgets};

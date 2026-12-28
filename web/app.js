@@ -1,10 +1,10 @@
 "use strict";
 const el = id => document.getElementById(id);
 const meeting = new Meet.LocalMeeting();
-let excluded = [], available = false, stream, epoch = 0, busy = false, req;
-const empty = () => { el("picks").replaceChildren(); el("out").value = ""; el("copy").disabled = true;
+let prepared, excluded = [], available = false, stream, epoch = 0, busy = false, req;
+const empty = () => { prepared = null; el("picks").replaceChildren(); el("out").value = ""; el("copy").disabled = true;
   el("hint").textContent = el("compare").textContent = "";
-  el("base").textContent = el("total").textContent = "0 B"; el("extra").textContent = "+0 B"; };
+  el("base").textContent = el("total").textContent = "0 토큰"; el("extra").textContent = "+0 토큰"; };
 function renderLog() {
   const log = el("log");
   log.replaceChildren();
@@ -23,13 +23,19 @@ function controls() {
 function preview() {
   empty();
   if (!meeting.active || !el("question").value.trim()) return;
-  const p = meeting.preview(el("question").value, {
-    mode: el("mode").value, manual: el("manual").value, excluded
+  const connected = !el("plan").hidden && !el("signed").hidden;
+  const model = connected ? el("models").value : el("target").value;
+  const p = prepared = meeting.preview(el("question").value, {
+    mode: el("mode").value, manual: el("manual").value, excluded, model,
+    continuing: !connected && el("continuing").checked
   });
-  el("base").textContent = p.input + " B"; el("total").textContent = p.total + " B";
-  el("extra").textContent = "+" + p.extra + " B";
-  el("compare").textContent = "회의 전문 포함 시 " + p.full.toLocaleString() + " B" +
-    (p.manual ? " · 직접 작성 " + p.manual + " B" : "") + " · 추가 한도 " + p.cap + " B";
+  el("base").textContent = p.input + " 토큰";
+  el("total").textContent = p.total + " 토큰";
+  el("extra").textContent = "+" + p.extra + " 토큰";
+  el("compare").textContent = (connected ? model + " · " : "") + p.encoding +
+    (p.known ? "" : " (미등록 모델 추정치)") + " · 추가 한도 " + p.cap + " 토큰" +
+    (p.manual !== null ? " · 직접 작성 " + p.manual + " 토큰" : "") +
+    " · 회의 전문 포함 시 " + p.full.toLocaleString() + " 토큰";
   el("out").value = p.prompt;
   for (const pick of p.picks) {
     const button = document.createElement("button");
@@ -37,10 +43,15 @@ function preview() {
     button.onclick = () => { excluded.push(pick.id); preview(); };
     el("picks").append(button);
   }
-  if (!p.picks.length && el("mode").value !== "off")
-    el("hint").textContent = p.skipped ? "한도 때문에 발췌를 생략했습니다." : "관련 발언이 없어 질문만 준비합니다.";
-  if (p.manual && p.manual < p.input) el("hint").textContent = "질문 자체가 비교문보다 깁니다.";
-  el("copy").disabled = false;
+  const hints = [];
+  if (p.skipped) hints.push("관련 발언 " + p.skipped + "개가 한도를 넘어 질문만 남았습니다. 한도를 늘리거나 질문만 보내려면 Direct를 선택하세요.");
+  else if (!p.picks.length && !p.reused && el("mode").value !== "direct")
+    hints.push("추가할 발언이 없어 질문만 준비합니다.");
+  if (p.reused) hints.push("같은 대화에서 이미 복사한 발언 " + p.reused + "개를 생략했습니다.");
+  if (p.manual !== null && p.manual < p.input) hints.push("질문 자체가 비교문보다 깁니다.");
+  if (connected && Meet.size(p.prompt)>6000) hints.push("구독 전송 한도 6,000바이트를 초과했습니다.");
+  el("hint").textContent = hints.join(" ");
+  el("copy").disabled = !!p.skipped;
 }
 let audioCtx, node;
 const queue = [];
@@ -115,7 +126,7 @@ function reset() {
   document.dispatchEvent(new Event("meetingend"));
   stop(); completed = lost = 0; delays=[]; metrics(); meeting.end(); excluded = [];
   for (const id of ["notes","manual","question"]) el(id).value = "";
-  el("mode").value = "lean"; el("consent").checked = false;
+  el("mode").value = "eco"; el("continuing").checked = false; el("consent").checked = false;
   el("status").textContent = ""; empty(); controls(); renderLog();
 }
 function refresh() { excluded = []; preview(); }
@@ -135,10 +146,15 @@ el("consent").onchange = () => {
   meeting.start(true); controls(); refresh();
 };
 el("add").onclick = () => { meeting.add(el("notes").value); el("notes").value = ""; renderLog(); refresh(); };
-for (const id of ["question","mode","manual"]) el(id).oninput = refresh;
+for (const id of ["question","mode","manual","target","continuing"]) el(id).oninput = refresh;
 el("refresh").onclick = refresh;
 el("copy").onclick = async () => {
-  try { await navigator.clipboard.writeText(el("out").value); el("hint").textContent = "복사했습니다. 복사 동작은 AI를 호출하지 않습니다."; }
+  const snapshot = prepared;
+  try {
+    await navigator.clipboard.writeText(snapshot.prompt);
+    if (!el("localOptions").hidden) meeting.rememberCopy(snapshot.picks);
+    if (snapshot === prepared) el("hint").textContent = "복사했습니다. 복사 동작은 AI를 호출하지 않습니다.";
+  }
   catch {el("out").select();el("hint").textContent="선택된 문장을 직접 복사하세요.";}
 };
 

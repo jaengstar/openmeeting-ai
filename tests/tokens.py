@@ -1,31 +1,61 @@
-"""Local tokenizer check. Uses only the synthetic benchmark, never a real meeting."""
+"""Cross-check the JS prompt counts with Python tiktoken, entirely offline."""
 import json
+import os
 import subprocess
+from math import ceil
 from pathlib import Path
+from statistics import median
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import tiktoken
+import tiktoken.load
 
-fixture = Path(__file__).with_name("benchmark.js")
-samples = json.loads(subprocess.check_output(["node", str(fixture), "--text"]))
-encoder = tiktoken.get_encoding("o200k_base")
-counts = {label: len(encoder.encode_ordinary(text)) for label, text in samples.items()}
-print("o200k_base (content tokens only)", counts)
-assert samples["lean"] == samples["manual"] == samples["bounded"]
-assert counts["lean"] == counts["manual"] < counts["full"]
+HERE = Path(__file__).resolve().parent
+DATA = HERE.parent / "node_modules" / "gpt-tokenizer" / "data"
 
-from statistics import median
-from math import ceil
 
-cases = json.loads(subprocess.check_output(["node", str(fixture.with_name("cases.js")), "--text"]))
-def count(text):
-    return len(encoder.encode_ordinary(text))
+def fixture(script, model):
+    return json.loads(subprocess.check_output(["node", str(HERE / script), "--text", model]))
 
-def report(label, baselines):
-    ratios = sorted(count(c["auto"]) / count(b) for c,b in zip(cases,baselines))
-    print(label, "median", round(median(ratios),3), "p95",round(ratios[ceil(len(ratios)*.95)-1],3))
-    return median(ratios)
 
-print("Fact hits",sum(c["hit"] for c in cases),"/",len(cases))
-assert report("same excerpt", [c["manual"] for c in cases]) <= 1.10
-# A person may omit the grammatical ending. Test a second baseline as well.
-report("short manual", [c["manual"].replace("입니다.","") for c in cases])
+def local_encoding(name):
+    # Keep tiktoken's own SHA-256 checks, without relying on a warm cache or HTTP.
+    ranks = (DATA / (name + ".tiktoken")).read_bytes()
+    with TemporaryDirectory() as cache, patch.dict(os.environ, TIKTOKEN_CACHE_DIR=cache), \
+            patch.object(tiktoken.load, "read_file", return_value=ranks):
+        return tiktoken.get_encoding(name)
+
+
+def check(model, encoding):
+    encoder = local_encoding(encoding)
+
+    def count(text):
+        return len(encoder.encode_ordinary(text))
+
+    sample = fixture("benchmark.js", model)
+    print(encoding, "600 lines", {k: count(v) for k, v in sample.items()})
+    assert sample["auto"] == sample["manual"] == sample["bounded"]
+    cases = fixture("cases.js", model)
+    for c in cases:
+        assert count(c["question"]) == c["input"]
+        assert count(c["auto"]) == c["total"]
+        assert count(c["full"]) == c["fullTokens"]
+        assert 0 <= count(c["auto"]) - count(c["question"]) == c["extra"] <= 50
+    facts = [c for c in cases if c["question"] != c["reference"]]
+    assert len(facts) >= 100
+    assert all(c["hit"] for c in cases if c not in facts)
+    for method in ("legacy", "auto"):
+        hits = sum(c[method] == c["reference"] for c in facts)
+        print(method, "exact required evidence", hits, "/", len(facts))
+        for group, rows in (("all", cases), ("requires evidence", facts)):
+            ratios = sorted(count(c[method]) / count(c["manual"]) for c in rows)
+            print(group, "median", round(median(ratios), 4),
+                  "p95", round(ratios[ceil(len(ratios)*.95)-1], 4))
+            if method == "auto":
+                assert hits / len(facts) >= .90 and median(ratios) <= 1.10
+
+
+if __name__ == "__main__":
+    check("gpt-4o", "o200k_base")
+    check("gpt-4", "cl100k_base")

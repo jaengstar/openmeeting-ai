@@ -28,7 +28,9 @@
   async function sync() {
     const data = await send("state");
     ticket = data.ticket;
+    const wasActive = active;
     active = data.active;
+    el("localOptions").hidden = !!active;
     el("state").textContent = "서버 시작 후 GPT 요청 " + data.requests + "회";
     el("signed").hidden = el("logout").hidden = !active;
     el("accounts").disabled = el("login").hidden = !!active;
@@ -39,12 +41,14 @@
       const previous = el("models").value;
       fill(el("models"),data.models);
       if (Object.hasOwn(data.models,previous)) el("models").value = previous;
+      if (!wasActive || previous !== el("models").value) preview();
       if (!localStorage.getItem("planNotice")) {
         alert("ChatGPT 구독 사용량은 ChatGPT 설정에서 확인할 수 있습니다. 전송 버튼을 눌러 승인한 요청에만 사용됩니다.");
         localStorage.setItem("planNotice","seen");
       }
     }
   }
+  el("models").onchange = preview;
   el("login").onclick = async () => {
     const popup = window.open("about:blank","_blank");
     if (!popup) return notice("로그인 팝업을 허용하세요.");
@@ -80,7 +84,13 @@
     const prompt = el("out").value;
     if (!meeting.active || !prompt.trim()) return notice("먼저 질문을 준비하세요.");
     const model = el("models").value;
-    if (!confirm("선택한 모델에 아래 내용만 1회 보내시겠습니까? 구독 사용량이 차감될 수 있습니다.\n\n"+prompt)) return;
+    if (prepared?.model !== model || prepared.prompt !== prompt) {
+      preview();
+      return notice("모델과 미리보기를 다시 확인하세요.");
+    }
+    if (prepared.skipped) return notice("발췌 한도를 늘리거나 Direct를 선택하세요.");
+    if (Meet.size(prompt)>6000) return notice(errors.prompt);
+    if (!confirm(model+" · 예상 입력 "+prepared.total+" 토큰 (본문)\n아래 내용만 1회 보내시겠습니까? 구독 사용량이 차감될 수 있습니다.\n\n"+prompt)) return;
     const current = generation;
     sending = el("ask").disabled = el("logout").disabled = true;
     controller = new AbortController();
