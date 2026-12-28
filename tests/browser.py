@@ -32,11 +32,20 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     page.goto(url)
     page.click("#example")
     assert "민지" in page.input_value("#out")
+    assert page.inner_text("#total") == "20 토큰"
+    assert "+12 토큰" == page.inner_text("#extra")
+    page.select_option("#target", "gpt-4")
+    assert page.inner_text("#total") == "38 토큰"
+    page.select_option("#target", "gpt-4o")
     page.click("#copy")
     assert page.evaluate("navigator.clipboard.readText()") == page.input_value("#out")
+    page.check("#continuing")
+    assert page.input_value("#out") == page.input_value("#question")
+    assert "이미 복사" in page.inner_text("#hint")
+    page.uncheck("#continuing")
     page.click("#picks button")
     assert "민지" not in page.input_value("#out")
-    page.select_option("#mode","off")
+    page.select_option("#mode","direct")
     assert page.input_value("#out")==page.input_value("#question")
     page.click("#clear")
     assert not page.input_value("#out") and not page.inner_text("#log")
@@ -61,7 +70,7 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
         prompts = []
         def execute(self, action, payload):
             assert action == "state"
-            return dict(active="test",accounts={"test":"mock"},models={"test-model":"모의 모델"},
+            return dict(active="test",accounts={"test":"mock"},models={"test-model":"모의 모델","gpt-4":"GPT-4"},
                         ticket="demo",requests=len(self.prompts))
         def ask(self, model, prompt, ticket):
             assert model=="test-model" and ticket=="demo"
@@ -80,9 +89,26 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     demo.fill("#notes","일정은 수요일입니다.\n비공개 자료가 있습니다.")
     demo.click("#add")
     demo.fill("#question","일정은 언제야?")
+    assert demo.is_hidden("#localOptions")
+    assert "미등록" in demo.inner_text("#compare")
+    demo.select_option("#models","gpt-4")
+    assert "cl100k_base" in demo.inner_text("#compare")
+    demo.select_option("#models","test-model")
+    assert "o200k_base" in demo.inner_text("#compare")
     prompt = demo.input_value("#out")
     assert "수요일" in prompt and "비공개" not in prompt
-    demo.once("dialog", lambda d: d.dismiss())
+    def cancel(d):
+        assert demo_total in d.message and prompt in d.message
+        d.dismiss()
+    demo.click("summary")
+    demo.fill("#manual", "짧게")
+    assert demo.is_disabled("#copy")
+    demo.click("#ask")
+    assert not server.plan.prompts and "한도" in demo.inner_text("#notice")
+    demo.fill("#manual", "")
+    assert demo.input_value("#out") == prompt
+    demo_total = demo.inner_text("#total")
+    demo.once("dialog", cancel)
     demo.click("#ask")
     assert not server.plan.prompts
     demo.once("dialog", lambda d: d.accept())

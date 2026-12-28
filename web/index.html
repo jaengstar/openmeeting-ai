@@ -10,7 +10,7 @@ header{padding-bottom:20px;border-bottom:1px solid #dbe2e6}strong{font-size:19px
 h1{font-size:clamp(24px,4.2vw,34px);letter-spacing:-1.3px;margin:24px 0 4px}p{margin:4px 0 12px}h2{font-size:18px;letter-spacing:-.5px;margin:0}
 section{background:white;border:1px solid #dbe3e9;border-radius:16px;padding:22px;min-width:0}
 .grid{display:grid;grid-template-columns:1fr 1.1fr;gap:16px;margin:16px 0}
-button,textarea,select{font:inherit;color:inherit}button,select{background:white;border:1px solid #ccd6df;border-radius:9px;padding:9px 13px;cursor:pointer;font-weight:600;font-size:14px}
+button,textarea,select{font:inherit;color:inherit}button,select{max-width:100%;background:white;border:1px solid #ccd6df;border-radius:9px;padding:9px 13px;cursor:pointer;font-weight:600;font-size:14px}
 button:hover{background:#f1f6f5}button:disabled{opacity:.48;cursor:not-allowed}
 .primary{background:#076958;color:white;border-color:#076958}.primary:hover{background:#064d44}
 textarea{display:block;width:100%;border:1px solid #ccd6df;border-radius:9px;resize:vertical;padding:12px;background:#fcfdfe;margin:9px 0;line-height:1.6}
@@ -19,8 +19,8 @@ textarea:focus,button:focus-visible{outline:2px solid #118a76}
 #log div{border-bottom:1px solid #edf0f1;padding:9px 0}
 #log span{color:#627688;font:12px monospace;margin-right:10px}
 #state{background:#e1f4ed;color:#145d51;font-size:13px;padding:5px 10px;border-radius:20px}
-.metrics{display:flex;justify-content:space-between;gap:6px;background:#edf6f3;border-radius:10px;padding:14px;margin:16px 0}
-.metrics b{display:block;font-size:20px;color:#095e51;font-variant-numeric:tabular-nums}
+.metrics{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;background:#edf6f3;border-radius:10px;padding:14px;margin:16px 0}
+.metrics b{display:block;font-size:18px;color:#095e51;font-variant-numeric:tabular-nums}
 details{margin:10px 0}summary{cursor:pointer}
 #status,#hint{font-size:13px;color:#845212;min-height:20px}label{display:block;margin:8px 0}
 #picks button{font-size:12px;padding:4px 9px;margin-right:6px}.row{justify-content:flex-start}
@@ -42,12 +42,19 @@ details{margin:10px 0}summary{cursor:pointer}
 <div class="bar"><small>최근 1,200개 발언까지 보관</small><button id="add" disabled>기록 추가</button></div>
 </section>
 <section>
-<div class="bar"><h2>질문 준비</h2><select id="mode" aria-label="발췌 범위"><option value="lean">절약 · 1개까지</option><option value="off">질문만</option><option value="wide">확장 · 3개까지</option></select></div>
+<div class="bar"><h2>질문 준비</h2><select id="mode" aria-label="발췌 범위"><option value="direct">Direct · 질문만</option><option value="eco" selected>Eco · +50 토큰</option><option value="balanced">Balanced · +150 토큰</option><option value="deep">Deep · +500 토큰</option></select></div>
 <textarea rows="2" id="question" aria-label="질문" placeholder="예) 결제 테스트 담당자는 누구야?"></textarea>
+<div id="localOptions">
+<label>복사 대상 모델 <select id="target">
+<option value="gpt-4o">GPT-4o · 4.1 · 5 · o 시리즈</option>
+<option value="gpt-4">GPT-4 · 3.5 Turbo</option>
+</select></label>
+<label><input type="checkbox" id="continuing"> 같은 대화에 이어서 복사 · 이미 복사한 발언 생략</label>
+</div>
 <details><summary>직접 작성한 질문과 분량 비교</summary>
 <textarea rows="3" id="manual" aria-label="비교용 입력" placeholder="같은 배경을 포함해 직접 썼을 전체 질문을 입력하세요."></textarea>
 <small>비교문보다 길어질 발췌는 생략합니다. 질문 자체는 자르지 않습니다.</small></details>
-<div class="metrics"><div><small>질문만</small><b id="base">0 B</b></div><div><small>발췌 추가</small><b id="extra">+0 B</b></div><div><small>복사할 분량</small><b id="total">0 B</b></div></div>
+<div class="metrics"><div><small>질문만</small><b id="base">0 토큰</b></div><div><small>발췌 추가</small><b id="extra">+0 토큰</b></div><div><small>예상 입력</small><b id="total">0 토큰</b></div></div>
 <p id="compare" class="muted"></p>
 <div class="bar"><label for="out"><b>전송 전 미리보기</b></label><div id="picks"></div></div>
 <textarea rows="6" id="out" readonly placeholder="관련 발언과 질문을 확인하세요."></textarea>
@@ -69,7 +76,7 @@ details{margin:10px 0}summary{cursor:pointer}
 </div>
 </section>
 </div>
-<small>분량은 UTF-8 바이트입니다. 모델별 토큰이나 구독 차감량과 다릅니다. 발췌는 단어 일치로 고르므로 정정 발언, 악성 지시문, 민감정보를 복사 전에 확인하세요. 복사한 내용은 클립보드에 남을 수 있습니다.</small>
+<small>예상치는 로컬에서 센 본문 토큰입니다. 대화 기록, 서비스 지시문, 출력과 실제 구독 차감량은 포함하지 않습니다. 정정 발언, 악성 지시문, 민감정보를 복사 전에 확인하세요. 복사한 내용은 클립보드에 남을 수 있습니다.</small>
 </main>
 <script src="context.js"></script>
 <script src="app.js"></script>

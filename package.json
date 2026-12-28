@@ -1,0 +1,11 @@
+{
+  "name": "openmeeting-ai",
+  "private": true,
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "gpt-tokenizer": "4.1.2"
+  },
+  "scripts": {
+    "build": "esbuild web/context.js --bundle --minify --platform=browser --outfile=web/context.bundle.js"
+  }
+}
