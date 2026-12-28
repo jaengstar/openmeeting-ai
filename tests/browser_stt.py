@@ -1,0 +1,74 @@
+"""Chrome regression tests with in-memory PCM, no real capture or permission."""
+import os
+import sys
+import threading
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from server import make_server
+
+responses = iter(["배포는 다음 주 목요일", "목요일 오후입니다.", "오후입니다. 취소합니다.", ""])
+urls = []
+with make_server(0, lambda _: next(responses, "")) as server, sync_playwright() as p:
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
+    page = browser.new_page()
+    base = "http://" + server.host
+    page.on("request", lambda r: urls.append(r.url))
+    page.add_init_script("""navigator.mediaDevices.getDisplayMedia = async () => {
+        const v = document.createElement("canvas").captureStream(1).getVideoTracks()[0];
+        v.getSettings = () => ({displaySurface:"browser"});
+        const sink = new AudioContext().createMediaStreamDestination();
+        return new MediaStream([v,...sink.stream.getTracks()]);
+    }""")
+    page.goto(base)
+    assert page.is_disabled("#listen")
+    page.check("#consent")
+    page.evaluate("""() => {
+        window.synthetic = navigator.mediaDevices.getDisplayMedia;
+        navigator.mediaDevices.getDisplayMedia = async () => {
+            window.bad = await synthetic();
+            bad.getVideoTracks()[0].getSettings = () => ({displaySurface:"monitor"});
+            return bad;
+        };
+    }""")
+    page.click("#listen")
+    page.wait_for_function("() => bad.getTracks().every(t=>t.readyState==='ended')")
+    page.evaluate("""() => {
+        navigator.mediaDevices.getDisplayMedia = async () => {
+            window.silent = new MediaStream((await synthetic()).getVideoTracks());
+            return silent;
+        };
+    }""")
+    page.click("#listen")
+    page.wait_for_function("() => silent.getTracks().every(t=>t.readyState==='ended')")
+    assert not any(x.endswith("/stt") for x in urls)
+    page.evaluate("() => {navigator.mediaDevices.getDisplayMedia = synthetic}")
+    page.click("#listen")
+    page.wait_for_function("() => !!node?.port.onmessage")
+    page.evaluate("""() => {
+        window.sendPCM = overlap => node.port.onmessage({data:{
+            pcm:new Int16Array(16000), tailMs:400, overlap, at:audioCtx.currentTime
+        }});
+        sendPCM(false);
+        sendPCM(true);
+    }""")
+    page.wait_for_function("() => completed === 2")
+    assert page.inner_text("#log").count("목요일") == 1
+    page.evaluate("sendPCM(false)")
+    page.wait_for_function("() => completed === 3")
+    assert "취소합니다" in page.inner_text("#log")
+    page.evaluate("sendPCM(false)")
+    page.wait_for_function("() => completed === 4")
+    assert "빈 결과 1" in page.inner_text("#audioStats")
+    assert page.evaluate("delays.length") == 3
+    page.evaluate("() => {sendPCM(false); sendPCM(false); document.querySelector('#listen').click()}")
+    assert "누락 2" in page.inner_text("#audioStats")
+    page.uncheck("#consent")
+    assert not page.inner_text("#log")
+    assert all(x.startswith(base + "/") for x in urls)
+    browser.close()
+    server.shutdown()
+    print("PASS — overlap, independent correction, empty response, cancellation")

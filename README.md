@@ -55,13 +55,14 @@ python server.py --chatgpt
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install faster-whisper==1.2.1 av==16.1.0 huggingface_hub
+python -m pip install -r requirements-stt.txt
 python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-base',local_dir='models/base')"
+# Small도 비교하려면 바로 위 명령의 base 두 곳을 small로 교체해 한 번 더 실행합니다.
 python server.py --model models/base
 ```
 
 - 데스크톱 Chrome에서 참석자 동의 확인 후 ‘탭 음성 전사 시작’을 누르고 **현재 Google Meet 탭과 탭 오디오 공유**를 선택합니다. 선택한 탭의 재생음만 수집하므로 본인 마이크 발언이 빠질 수 있습니다. 브라우저가 영상 공유 권한도 표시하지만 앱은 오디오 트랙만 처리합니다.
-- 서버는 127.0.0.1에서만 동작합니다. 16kHz 단일 채널 음성을 0.5초 정적 또는 8초 단위로 나누어 메모리에서 [faster-whisper](https://github.com/SYSTRAN/faster-whisper)로 한국어 전사합니다. 느린 PC에서는 구간이 누락되거나 문장이 잘릴 수 있습니다. 마이크와 실제 Meet 환경의 음성 품질은 별도 검증이 필요합니다.
+- 서버는 127.0.0.1에서만 동작합니다. 16kHz 단일 채널 음성을 보통 0.4초 정적에서 나누어 메모리에서 [faster-whisper](https://github.com/SYSTRAN/faster-whisper)로 한국어 전사합니다. 6초 이후에는 0.2초 쉼을 우선하고 8초에 강제로 나누면 직전 0.6초를 다시 포함합니다. 이어진 구간에서만 겹치는 글자를 제거합니다. 소음, 느린 처리, 서로 다른 경계 인식 때문에 누락이나 중복이 남을 수 있습니다. 마이크와 실제 Meet 환경의 음성 품질은 별도 검증이 필요합니다.
 - ‘최신 발언 반영’을 누르면 작성 중인 질문에 최근 기록을 다시 적용합니다. 금액·날짜·정정 사항·민감정보·발언에 포함된 지시문을 직접 확인하세요. 선택한 탭의 모든 재생음이 들어올 수 있습니다. 현재 화자 구분과 봇 발화 감지는 없습니다.
 - 기록은 창의 메모리에 최근 1,200개까지 유지하고 화면에는 최근 60개를 보여줍니다. 한 발언은 2,000자 이하입니다. 동의 철회나 종료 시 기록을 비우고 캡처를 중지합니다. 이미 복사하거나 다른 서비스에 붙여 넣은 사본은 별도 관리해야 합니다.
 

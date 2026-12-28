@@ -22,7 +22,7 @@ def setup():
     if not PYTHON.exists():
         venv.create(ENV, with_pip=True)
     subprocess.run([PYTHON, "-m", "pip", "install", "-r", "requirements-chatgpt.txt",
-                    "faster-whisper==1.2.1", "av==16.1.0", "huggingface_hub"], check=True)
+                    "-r", "requirements-stt.txt"], check=True)
     subprocess.run([PYTHON, "-c",
                     "from huggingface_hub import snapshot_download; "
                     "snapshot_download('Systran/faster-whisper-base', local_dir='models/base', "
