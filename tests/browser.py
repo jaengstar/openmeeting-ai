@@ -119,6 +119,9 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     demo.select_option("#models","test-model")
     assert "o200k_base" in demo.inner_text("#compare")
     prompt = demo.input_value("#out")
+    assert "민지" in prompt and "목요일" in prompt and "월요일" not in prompt
+    demo.uncheck("#compactEco")
+    prompt = demo.input_value("#out")
     assert prompt == "배포 담당자는 민지입니다.\n배포 일정은 목요일로 변경됐습니다.\n최신 배포 일정과 담당자는 누구야?"
     def cancel(d):
         assert demo_total in d.message and prompt in d.message
