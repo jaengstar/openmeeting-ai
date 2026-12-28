@@ -36,6 +36,15 @@ details{margin:10px 0}summary{cursor:pointer}
 <div class="bar"><h2>회의 기록</h2><small id="count">0개 발언</small></div>
 <label><input type="checkbox" id="consent"> 참석자에게 알리고 동의를 받았습니다</label>
 <div class="row"><button id="listen" disabled>탭 음성 전사 시작</button><small id="engine">로컬 전사기 확인 중</small></div>
+<details id="participant" hidden>
+<summary>AI 참가자 · <span id="participantMode"></span></summary>
+<label>Google Meet 주소 <input id="botUrl" type="url" placeholder="https://meet.google.com/abc-defg-hij"></label>
+<label>표시 이름 <input id="botName" maxlength="35" value="OpenMeeting"> · AI</label>
+<div class="row"><button id="joinBot">입장 요청</button><button id="muteBot">음소거</button><button id="leaveBot">퇴장</button></div>
+<label><input type="checkbox" id="relay"> 합성 음성을 모든 참석자에게 송출</label>
+<small>실험 기능 · 송출 중 탭 전사는 일시 중지됩니다. 동시에 말한 발언은 누락될 수 있습니다.</small>
+<p id="participantStatus" role="status"></p>
+</details>
 <div id="status" role="status"></div>
 <small id="audioStats"></small><div id="log"></div>
 <textarea id="notes" rows="4" placeholder="발언을 줄마다 입력하거나 전사문을 붙여 넣으세요." aria-label="발언 입력" disabled></textarea>
@@ -83,6 +92,7 @@ details{margin:10px 0}summary{cursor:pointer}
 </div>
 <small>예상치는 로컬에서 센 본문 토큰입니다. 대화 기록, 서비스 지시문, 출력과 실제 구독 차감량은 포함하지 않습니다. 정정 발언, 악성 지시문, 민감정보를 복사 전에 확인하세요. 복사한 내용은 클립보드에 남을 수 있습니다.</small>
 </main>
+<script src="participant.js"></script>
 <script src="context.js"></script>
 <script src="app.js"></script>
 <script src="plan.js"></script>

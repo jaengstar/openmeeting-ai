@@ -37,11 +37,12 @@ if (typeof AudioWorkletProcessor !== "undefined") {
   registerProcessor("meeting-gate", class extends AudioWorkletProcessor {
     constructor() {
       super();
+      this.port.onmessage = ({data})=>{this.paused=data;this.gate.reset();};
       this.gate = new VoiceGate((pcm, tailMs) =>
         this.port.postMessage({pcm,tailMs},[pcm.buffer]));
     }
     process(inputs) {
-      if (inputs[0]?.[0]) this.gate.push(inputs[0][0]);
+      if (!this.paused && inputs[0]?.[0]) this.gate.push(inputs[0][0]);
       return true;
     }
   });

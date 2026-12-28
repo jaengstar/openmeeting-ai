@@ -11,7 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent / "web"
-ASSETS = {"/plan.js": ("plan.js", "text/javascript"),
+ASSETS = {"/participant.js": ("participant.js", "text/javascript"),
+          "/plan.js": ("plan.js", "text/javascript"),
           "/voice.js": ("voice.js", "text/javascript"), "/": ("index.html", "text/html"), "/context.js": ("context.bundle.js", "text/javascript"),
           "/app.js": ("app.js", "text/javascript")}
 
@@ -41,7 +42,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/auth/callback?") and self.server.plan:
             return self.callback()
         if self.path == "/health":
-            return self.reply({"stt": self.server.transcribe is not None})
+            return self.reply({"stt": self.server.transcribe is not None,
+                               "participant": getattr(self.server.participant,"mode",None)})
         if self.path not in ASSETS:
             return self.reply({}, 404)
         name, mime = ASSETS[self.path]
@@ -129,6 +131,9 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("Origin") != "http://" + self.server.host
                 or self.headers.get("X-Local-Meeting") != "1"):
             return self.reply({}, 403)
+        if self.path.startswith("/participant/"):
+            from meet_bridge import handle
+            return handle(self)
         if self.path.startswith("/plan/"):
             return self.plan_request()
         if self.path != "/stt":
@@ -164,6 +169,7 @@ def make_server(port, transcribe=None):
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.host = f"127.0.0.1:{server.server_port}"
     server.transcribe = transcribe
+    server.participant = None
     server.plan = None
     server.lock = threading.Lock()
     return server
@@ -186,10 +192,14 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--model", help="Path to a pre-downloaded faster-whisper model")
     parser.add_argument("--chatgpt", action="store_true", help="Enable optional ChatGPT plan integration")
+    parser.add_argument("--participant", choices=["mock","docker"])
     args = parser.parse_args()
     if not (WEB / "context.bundle.js").is_file():
         parser.error("Run npm ci and npm run build before starting the server.")
     with make_server(args.port, local_whisper(args.model) if args.model else None) as server:
+        if args.participant:
+            from meet_bridge import Bridge
+            server.participant = Bridge(args.participant)
         url = "http://" + server.host
         if args.chatgpt:
             import webbrowser
@@ -204,6 +214,8 @@ if __name__ == "__main__":
         except KeyboardInterrupt:
             pass
         finally:
+            if server.participant:
+                server.participant.close()
             if server.plan:
                 with server.plan.lock:
                     if server.plan.logout().get("warning"):

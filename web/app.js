@@ -53,6 +53,11 @@ function preview() {
   el("hint").textContent = hints.join(" ");
   el("copy").disabled = !!p.skipped;
 }
+let suppressPlayback = 0;
+document.addEventListener("botplaystart",()=>{suppressPlayback++;node?.port.postMessage(true);});
+document.addEventListener("botplayend",()=>setTimeout(()=>{
+  if (--suppressPlayback===0) node?.port.postMessage(false);
+},700));
 let audioCtx, node;
 const queue = [];
 let completed = 0, lost = 0, delays = [];
@@ -108,6 +113,7 @@ async function capture(token) {
   await ctx.audioWorklet.addModule("/voice.js");
   if (token !== epoch) return;
   node = new AudioWorkletNode(ctx,"meeting-gate",{channelCountMode:"explicit",channelCount:1});
+  if(suppressPlayback) node.port.postMessage(true);
   node.port.onmessage = ({data})=>{
     if (token !== epoch) return;
     if (queue.length >= 3) {lost++;metrics();return;}
