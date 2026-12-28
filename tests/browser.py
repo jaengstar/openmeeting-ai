@@ -126,7 +126,7 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     def cancel(d):
         assert demo_total in d.message and prompt in d.message
         d.dismiss()
-    demo.click("summary")
+    demo.click("details:has(#manual) > summary")
     demo.fill("#manual", "짧게")
     assert demo.is_disabled("#copy")
     demo.click("#ask")
