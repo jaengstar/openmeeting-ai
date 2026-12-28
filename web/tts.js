@@ -113,7 +113,7 @@
     },
     done() {source=null;status("재생 완료");},
     fail(error) {
-      status(error.message==="engine" ? "eSpeak NG를 설치하고 PATH를 확인하세요." :
+      status(error.message==="engine" ? "한국어 음성이 없습니다. macOS는 --setup을 다시 실행하고 한국어 음성을 확인하세요. 그 외에는 eSpeak NG를 설치하세요." :
         error.message==="long" ? "읽을 문장이 많아 음성 출력을 중지했습니다." :
         "합성 또는 출력 실패 · 음성 장치와 한국어 엔진을 확인하세요.");
     }

@@ -1,11 +1,14 @@
 """Offline Korean TTS: spawn a local engine with untrusted text on stdin only."""
+import importlib.util
 import io
 import json
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import wave
+from pathlib import Path
 from typing import Protocol
 
 
@@ -14,10 +17,68 @@ class Provider(Protocol):
         """Return mono signed 16-bit little-endian PCM and sample rate."""
 
 
+def clean(text):
+    # Prevent phoneme directives. Text reaches engines on stdin, never in arguments.
+    return re.sub(r"[\[\]\x00-\x1f]", " ", text)
+
+
+class MacVoice:
+    """The Korean voice built into macOS, held in one helper process."""
+    command = [sys.executable, str(Path(__file__).with_name("tts_macos.py"))]
+    limit = 12
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.proc = None
+
+    def synthesize(self, text, rate):
+        with self.lock:
+            if not self.proc or self.proc.poll() is not None:
+                self.close()
+                self.proc = subprocess.Popen(self.command, stdin=subprocess.PIPE,
+                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                             start_new_session=True)
+            proc = self.proc
+            timer = threading.Timer(self.limit, proc.kill)
+            timer.start()
+            try:
+                proc.stdin.write(json.dumps({"text": clean(text), "rate": rate}).encode() + b"\n")
+                proc.stdin.flush()
+                head = proc.stdout.readline()
+                if not head:
+                    # Exit code 3: no Korean voice, or the bridge cannot load.
+                    if proc.wait() == 3:
+                        raise FileNotFoundError("Install a Korean voice")
+                    raise OSError("speech helper stopped")
+                info = json.loads(head)
+                pcm = proc.stdout.read(info["bytes"])
+                hz = info["hz"]
+                if (len(pcm) != info["bytes"] or not pcm or not 8000 <= hz <= 48000
+                        or len(pcm) > hz * 60):
+                    raise ValueError("invalid audio")
+                return pcm, hz
+            except BaseException:
+                # The pipe may hold a partial reply. Never reuse it.
+                self.close()
+                raise
+            finally:
+                timer.cancel()
+
+    def close(self):
+        proc, self.proc = self.proc, None
+        if proc:
+            proc.kill()
+            proc.wait()
+            for pipe in (proc.stdin, proc.stdout):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+
+
 class EspeakNG:
     def synthesize(self, text, rate):
-        # Prevent phoneme directives and keep all data out of process arguments.
-        plain = re.sub(r"[\[\]\x00-\x1f]", " ", text)
+        plain = clean(text)
         binary = shutil.which("espeak-ng")
         if not binary:
             raise FileNotFoundError("Install espeak-ng")
@@ -33,6 +94,24 @@ class EspeakNG:
             if not pcm or len(pcm) > hz * 60 or len(pcm) % 2:
                 raise ValueError("invalid duration")
             return pcm, hz
+
+
+def choose():
+    if sys.platform == "darwin" and importlib.util.find_spec("AVFoundation"):
+        return MacVoice()
+    return EspeakNG()
+
+
+provider = choose()
+
+
+def prepare():
+    """Load the voice early; the first sentence otherwise waits over a second."""
+    if isinstance(provider, MacVoice):
+        try:
+            provider.synthesize("네", 165)
+        except (OSError, ValueError):
+            pass  # The page reports the problem when speech is requested.
 
 
 _gate = threading.BoundedSemaphore(2)

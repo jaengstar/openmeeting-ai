@@ -27,6 +27,8 @@ def setup():
                     "from huggingface_hub import snapshot_download; "
                     "snapshot_download('Systran/faster-whisper-base', local_dir='models/base', "
                     "allow_patterns=['*.json','model.bin','vocabulary.*'])"], check=True)
+    if sys.platform == "darwin":
+        subprocess.run([PYTHON, "-m", "pip", "install", "-r", "requirements-tts-macos.txt"], check=True)
     subprocess.run([PYTHON, "tools/check_local.py"], check=True)
     print("모델 로드 성공. 같은 명령에서 --setup을 빼고 실행하세요.")
 
