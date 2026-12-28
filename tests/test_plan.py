@@ -382,3 +382,142 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(lines, [{"delta":"part"}, {"error":"cancelled"}])
                 c.post("/plan/ask", json=payload)
                 self.assertEqual(len(self.inferences()), 1)
+
+    def test_no_cookie_carryover_after_logout(self):
+        self.override[API + "/models"] = lambda _: httpx.Response(
+            200, json={"models":self.catalog}, headers={"set-cookie":"marker=one; Path=/; Secure"})
+        self.plan.callback(self.start())
+        self.plan.logout()
+        self.cid = "second"
+        self.calls.clear()
+        self.plan.callback(self.start())
+        self.assertFalse(any("cookie" in r.headers for r in self.calls))
+
+    def test_refresh_identity_must_match_and_token_must_rotate(self):
+        for wrong_identity in (True, False):
+            with self.subTest(wrong_identity=wrong_identity):
+                self.override.pop(TOKEN, None)
+                self.plan.callback(self.start())
+                self.plan.session["expires"] = 0
+                now = int(time.time())
+                claims = dict(iss=ISSUER, sub="another" if wrong_identity else "test-user",
+                              aud=self.cid, iat=now, exp=now+3600)
+                token = jwt.encode(claims, self.signer, algorithm="RS256", headers={"kid":"demo"})
+                self.override[TOKEN] = lambda _: httpx.Response(200, json={
+                    "access_token":"next", "token_type":"Bearer", "id_token":token, "expires_in":3600,
+                    "refresh_token":"new" if wrong_identity else "private-refresh"})
+                with self.assertRaisesRegex(Problem, "expired"):
+                    self.ask()
+                self.assertIsNone(self.plan.session)
+                self.assertFalse(self.inferences())
+            self.plan.logout()
+
+    def test_cancel_before_dispatch_and_while_refreshing(self):
+        self.plan.callback(self.start())
+        ticket = self.plan.session["ticket"]
+        self.plan.cancel(ticket)
+        with self.assertRaises(Problem):
+            list(self.plan.ask("test","질문",ticket))
+        self.plan.session["expires"] = 0
+        ticket = self.plan.session["ticket"]
+        started, release = threading.Event(), threading.Event()
+
+        def refresh(request):
+            started.set()
+            release.wait(3)
+            return httpx.Response(200, json={"access_token":"next", "token_type":"Bearer",
+                                            "refresh_token":"new", "expires_in":3600})
+
+        self.override[TOKEN] = refresh
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(self.ask)
+            try:
+                self.assertTrue(started.wait(2))
+                self.plan.cancel(ticket)
+            finally:
+                release.set()
+            with self.assertRaisesRegex(Problem, "cancelled"):
+                future.result()
+        self.assertFalse(self.inferences())
+
+    def test_transient_refresh_error_preserves_session_without_resend(self):
+        self.plan.callback(self.start())
+        self.plan.session["expires"] = 0
+        ticket = self.plan.session["ticket"]
+        self.calls.clear()
+        self.override[TOKEN] = lambda _: httpx.Response(503, json={"detail":"private-refresh"})
+        with self.assertRaisesRegex(Problem, "^unavailable$"):
+            self.ask()
+        self.assertIsNotNone(self.plan.session)
+        with self.assertRaises(Problem):
+            list(self.plan.ask("test","질문",ticket))
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(self.inferences())
+
+    def test_model_failure_after_refresh_cannot_reuse_stale_list(self):
+        self.plan.callback(self.start())
+        self.plan.session["expires"] = 0
+        self.override[API + "/models"] = lambda _: httpx.Response(503)
+        with self.assertRaisesRegex(Problem, "unavailable"):
+            self.ask()
+        self.assertFalse(self.plan.models)
+        self.assertNotIn("ticket", self.plan.execute("state", {}))
+        self.override.clear()
+        self.plan.execute("resume", {})
+        self.assertEqual(self.calls[-1].headers["Authorization"], "Bearer refreshed")
+        self.assertIn("ticket", self.plan.execute("state", {}))
+        self.assertFalse(self.inferences())
+
+    def test_stream_multiline_and_early_eof(self):
+        self.plan.callback(self.start())
+        self.override[API + "/responses"] = lambda _: httpx.Response(
+            200, text=': comment\r\nevent: delta\r\ndata: {"type":"response.output_text.delta",\r\n'
+                      'data: "delta":"첫 부분"}\r\n\r\n')
+        stream = self.plan.ask("test", "질문", self.plan.session["ticket"])
+        self.assertEqual(next(stream), {"delta":"첫 부분"})
+        with self.assertRaisesRegex(Problem, "incomplete"):
+            next(stream)
+        self.assertEqual(len(self.inferences()), 1)
+
+    def test_revocation_cannot_leave_issuer(self):
+        self.plan.callback(self.start())
+        self.calls.clear()
+        self.override[ISSUER + "/.well-known/openid-configuration"] = lambda _: httpx.Response(
+            200, json={"issuer":ISSUER, "revocation_endpoint":"https://example.invalid/logout"})
+        self.assertEqual(self.plan.logout(), {"warning":"revoke"})
+        self.assertEqual(len(self.calls), 1)
+        self.assertIsNone(self.plan.session)
+        self.assertFalse(self.plan.models)
+
+    def test_no_inference_if_token_expires_during_model_lookup(self):
+        from unittest.mock import patch
+
+        self.plan.callback(self.start())
+        self.plan.session["expires"] = 0
+        clock = 100
+
+        def slow_catalog(request):
+            nonlocal clock
+            clock += 3601
+            return httpx.Response(200, json={"models":self.catalog})
+
+        self.override[API + "/models"] = slow_catalog
+        with patch("chatgpt.time.monotonic", side_effect=lambda:clock):
+            with self.assertRaisesRegex(Problem, "expired"):
+                self.ask()
+        self.assertFalse(self.inferences())
+
+    def test_missing_grant_cannot_be_overridden_by_callback_scope(self):
+        self.scope = None
+        with self.assertRaisesRegex(Problem, "scope"):
+            self.plan.callback(self.start() | {"scope":SCOPES})
+        self.assertNotIn("ticket", self.plan.execute("state", {}))
+        self.assertFalse(self.inferences())
+
+    def test_nonce_and_identity_checked_before_registry_write(self):
+        self.claims = {"azp":"different"}
+        with self.assertRaisesRegex(Problem, "identity"):
+            self.plan.callback(self.start())
+        self.assertFalse(self.plan.state()["accounts"])
+        self.assertFalse(self.plan.state()["active"])
+        self.assertFalse(self.inferences())
