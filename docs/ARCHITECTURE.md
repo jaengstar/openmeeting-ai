@@ -12,7 +12,7 @@ Meet 탭 소리 ─ getDisplayMedia ─ voice.js(발화 분할) ─┐
           미리보기 → 사용자 승인 → POST /plan/ask → chatgpt.py → api.openai.com
                                                           │ 스트리밍 답변
           tts.js(문장 대기열) ← plan.js ←─────────────────┘
-                 │ POST /tts → tts.py → eSpeak NG
+                 │ POST /tts → tts.py → macOS: tts_macos.py(내장 음성), 그 외: eSpeak NG
                  ├─ 로컬 스피커
                  └─ participant.js → POST /participant/play → meet_bridge.py
                                        └ stdin → Docker: meet_worker.py → Joinly → Meet
@@ -33,6 +33,7 @@ Meet 탭 소리 ─ getDisplayMedia ─ voice.js(발화 분할) ─┐
 
 - 참가자 상태는 `idle → joining → waiting(대기실) → muted ⇄ ready`다. Joinly의 `join()`은 대기실에서도 성공을 반환하므로 `meet_worker.admitted()`가 승인을 따로 확인한다. 이 함수는 고정한 Joinly 커밋의 비공개 속성 `_page`를 읽는다. 커밋을 올리면 다시 확인한다.
 - 종료 신호를 받으면 서버가 참가자 퇴장, 진행 중인 답변 취소, 토큰 해제를 시간 제한 안에서 수행한다. `run_meet.py`는 이를 최대 45초 기다린다.
+- macOS 음성은 첫 로딩에 1초 이상 걸려 별도 프로세스를 서버 시작 때 띄우고 유지한다. 합성이 12초를 넘거나 실패하면 종료하고 다음 요청에서 다시 시작한다. 내장 음성을 쓸 수 없으면 eSpeak NG를 사용한다.
 - 로컬 전사기는 한 번에 한 구간만 처리한다. 탭과 마이크가 `decodePCM()` 대기열을 공유한다.
 - AI 송출이 시작되면 처리 중이던 발화를 먼저 전사로 넘긴 뒤 탭 전사를 멈춘다. 송출 종료 700ms 후 재개한다.
 

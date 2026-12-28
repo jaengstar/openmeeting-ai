@@ -27,7 +27,7 @@ node --test tests/*.test.js
 CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" .venv/bin/python tests/browser.py
 ```
 
-`tests/browser_stt.py`와 `tests/lobby.py`도 같은 방식으로 실행한다. `tests/ko_meeting.py`는 macOS 전용 실시간 STT 측정이며 `psutil`과 `swiftc`가 필요하다. eSpeak NG가 없으면 음성 합성과 모의 참가자 시험 일부를 건너뛴다. 건너뛴 시험을 통과로 보고하지 않는다.
+`tests/browser_stt.py`와 `tests/lobby.py`도 같은 방식으로 실행한다. `tests/ko_meeting.py`는 macOS 전용 실시간 STT 측정이며 `psutil`과 `swiftc`가 필요하다. macOS는 `--setup`이 설치하는 내장 음성을 쓴다. eSpeak NG가 없으면 해당 엔진의 합성 시험을 건너뛴다. 건너뛴 시험을 통과로 보고하지 않는다.
 
 ## Git
 

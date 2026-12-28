@@ -8,7 +8,7 @@
 | 마이크 질문 | 모의 (합성 마이크, 대역 전사기) | 실제 마이크, 지연 |
 | 문맥 검색과 압축 | 모의 (325문항) | 실제 회의 발언과 자유 질문 |
 | ChatGPT 구독 | 모의 (공식 문서와 대조) | 실제 로그인, 응답, 차감량 |
-| 한국어 TTS | 합성은 실제 통과: macOS 내장 음성(`feat/macos-korean-voice`), 리눅스 CI의 eSpeak NG | 스피커 재생과 음질 평가 |
+| 한국어 TTS | 합성은 실제 통과: macOS 내장 음성(`feat/macos-korean-voice`), 리눅스 CI의 eSpeak NG | 스피커 재생과 음질 평가. macOS 음성은 CI(Ubuntu)에서 검증되지 않음 |
 | AI 참가자 제어 | 모의 (대역 Docker, 실제 프로세스와 파이프) | 이미지 빌드, 실제 입장, 상대방 청취 |
 | 대기실 승인 확인 | 모의 (합성 페이지) | 실제 Meet 화면 문구 |
 | 종료 시 퇴장과 구독 해제 | 모의 (실제 신호와 대역 서비스) | 실제 계정과 컨테이너 |
@@ -41,7 +41,7 @@
 
 ## 병합 순서 제안
 
-PR #1 → #2, #3 → `integration/meet-chatgpt-budget` → #4~#7 → `fix/meet-runtime`, `perf/voice-latency`, `docs/project-status`. #8과 `integration/phase1-qa`는 검증용이므로 병합하지 않는다. main에는 아직 아무 기능도 병합되지 않았다.
+PR #1 → #2, #3 → `integration/meet-chatgpt-budget` → #4~#7 → `fix/meet-runtime`(#9), `perf/voice-latency`(#10), `feat/macos-korean-voice`(#12) → `docs/project-status`(#11). #8과 `integration/phase1-qa`는 검증용이므로 병합하지 않는다. main에는 아직 아무 기능도 병합되지 않았다.
 
 ## 다음 작업
 
