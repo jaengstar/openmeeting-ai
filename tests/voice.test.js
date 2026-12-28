@@ -60,3 +60,13 @@ test("only forced splits replay the last 600 ms; reconstruct input exactly",()=>
   const rebuilt=chunks.flatMap(({pcm,overlap})=>Array.from(pcm.subarray(overlap?9600:0)));
   assert.deepEqual(rebuilt, Array.from(samples,x=>Math.round(x*32767)));
 });
+test("flush keeps speech in progress and drops noise",()=>{
+  const out=[], g=new Gate(pcm=>out.push(pcm.length));
+  g.push(new Float32Array(16000).fill(.2));
+  g.flush();
+  assert.deepEqual(out,[16000]);
+  g.push(new Float32Array(3000));
+  g.flush();
+  assert.deepEqual(out,[16000]);
+  assert.equal(g.length,0);
+});

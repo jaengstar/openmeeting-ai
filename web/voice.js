@@ -43,17 +43,26 @@ class VoiceGate {
     const pause = this.length >= 6 * 16000 ? 10 * FRAME : 20 * FRAME;
     const full = this.length === this.pcm.length;
     if (!full && this.quiet < pause) return;
-    const send = this.speech >= (this.overlap ? FRAME : 6 * FRAME);
-    if (send) this.emit(this.pcm.slice(0,this.length), this.quiet / 16, this.overlap);
+    const cut = full && this.quiet < pause;
     // Replay context only on a forced cut. It never counts as fresh speech.
-    this.reset(send && full && this.quiet < pause);
+    this.reset(this.send() && cut);
+  }
+  send() {
+    const ready = this.speech >= (this.overlap ? FRAME : 6 * FRAME);
+    if (ready) this.emit(this.pcm.slice(0,this.length), this.quiet / 16, this.overlap);
+    return ready;
+  }
+  // Keep what a participant said just before the AI voice starts.
+  flush() {
+    this.send();
+    this.reset(false);
   }
 }
 if (typeof AudioWorkletProcessor !== "undefined") {
   registerProcessor("meeting-gate", class extends AudioWorkletProcessor {
     constructor() {
       super();
-      this.port.onmessage = ({data})=>{this.paused=data;this.gate.reset(false);};
+      this.port.onmessage = ({data})=>{this.paused=data;this.gate.flush();};
       this.gate = new VoiceGate((pcm, tailMs, overlap) =>
         this.port.postMessage({pcm,tailMs,overlap,at:currentTime},[pcm.buffer]));
     }

@@ -11,7 +11,16 @@ from server import make_server
 
 responses = iter(["배포는 다음 주 목요일", "목요일 오후입니다.", "오후입니다. 취소합니다.", ""])
 urls = []
-with make_server(0, lambda _: next(responses, "")) as server, sync_playwright() as p:
+broken = []
+
+
+def transcribe(_):
+    if broken:
+        raise broken.pop()
+    return next(responses, "")
+
+
+with make_server(0, transcribe) as server, sync_playwright() as p:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
     page = browser.new_page()
@@ -66,6 +75,16 @@ with make_server(0, lambda _: next(responses, "")) as server, sync_playwright() 
     assert page.evaluate("delays.length") == 3
     page.evaluate("() => {sendPCM(false); sendPCM(false); document.querySelector('#listen').click()}")
     assert "누락 2" in page.inner_text("#audioStats")
+    page.click("#listen")
+    page.wait_for_function("() => !!node?.port.onmessage")
+    before = page.evaluate("completed")
+    broken.append(ValueError())
+    page.evaluate("() => {sendPCM(false); sendPCM(false)}")
+    page.wait_for_function("n => completed === n", arg=before + 1)
+    assert page.inner_text("#listen") == "전사 중지", "one bad segment stopped transcription"
+    broken.extend(ValueError() for _ in range(3))
+    page.evaluate("() => {sendPCM(false); sendPCM(false); sendPCM(false)}")
+    page.get_by_text("전사 오류로 중지", exact=False).wait_for(timeout=5000)
     page.uncheck("#consent")
     assert not page.inner_text("#log")
     assert all(x.startswith(base + "/") for x in urls)

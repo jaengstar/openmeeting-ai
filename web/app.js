@@ -63,7 +63,7 @@ document.addEventListener("botplayend",()=>setTimeout(()=>{
 let audioCtx, node;
 const queue = [];
 let completed = 0, lost = 0, blank = 0, delays = [];
-let previous = "", gap = false;
+let previous = "", gap = false, failures = 0;
 // Only compare adjacent segments that share PCM. Preserve a repeated name or
 // correction in a new utterance. Allow punctuation and spacing to differ.
 function withoutOverlap(previous, text) {
@@ -88,6 +88,7 @@ function stop() {
   lost += queue.length + Number(busy);
   previous = "";
   gap = false;
+  failures = 0;
   req?.abort(); req = null; busy = false;
   queue.length = 0;
   node?.disconnect(); node = null;
@@ -126,9 +127,11 @@ async function drain(token) {
       try {text = await decodePCM(pcm, req.signal);}
       catch (error) {
         if (token !== epoch) return;
-        if (error.message !== "429") throw error;
+        // One undecodable segment must not end the whole transcription.
+        if (!["422","429"].includes(error.message) || ++failures >= 3) throw error;
         lost++; previous=""; metrics(); continue;
       }
+      failures = 0;
       if (token !== epoch) return;
       completed++;
       const fresh = overlap ? withoutOverlap(previous, text) : text;
