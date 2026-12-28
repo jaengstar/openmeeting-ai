@@ -31,3 +31,4 @@ jobs:
       - run: python tests/tokens.py
       - run: echo "CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"
       - run: python tests/browser.py
+      - run: python tests/lobby.py
