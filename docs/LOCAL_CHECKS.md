@@ -1,5 +1,7 @@
 # ABCD 로컬 검증
 
+> Phase 1 수정본은 `integration/phase1-qa` 브랜치에서 같은 순서로 시험한다. 입장 요청 후 승인 전에는 ‘대기실’로, 승인 후에는 ‘입장 완료’로 표시되는지 함께 확인한다. 표시가 실제와 다르면 Meet 화면 문구가 바뀐 것이므로 그 문구만 기록한다. 송출 중 Ctrl+C를 눌러 봇이 퇴장하는지도 본다. 이 수정본은 macOS에서 내장 음성을 쓰므로 eSpeak NG 설치와 `espeak-ng` 명령은 건너뛴다.
+
 검증 전용 브랜치다. 기존 작업 폴더 옆에 새 폴더를 만든다. Python 3.12, Node.js 22 이상, 기본 브라우저로 설정한 데스크톱 Chrome을 권장한다. [한국어 eSpeak NG 설치](B.md) 후 새 터미널에서 진행한다. macOS와 Linux는 python3, Windows는 py로 바꿀 수 있다.
 
 ```sh

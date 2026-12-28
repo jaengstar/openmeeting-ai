@@ -1,5 +1,7 @@
 # OpenMeeting AI
 
+> [개발 상태](docs/DEVELOPMENT_STATUS.md) · [구조](docs/ARCHITECTURE.md) · [구독 지원 범위와 결정](docs/DECISIONS.md)
+
 > **ABCD 검증 전용** · [로컬 실기 체크리스트](docs/LOCAL_CHECKS.md)
 
 > **이전 통합 테스트** · [PC 설치, 두 기기 시험 절차와 검증 결과](docs/INTEGRATION.md) · `python run_meet.py --setup` 후 `python run_meet.py`
