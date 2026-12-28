@@ -19,6 +19,7 @@ function renderLog() {
 function controls() {
   el("add").disabled = el("notes").disabled = !el("consent").checked;
   el("listen").disabled = !available || !el("consent").checked;
+  document.dispatchEvent(new Event("sttavailability"));
 }
 function preview() {
   empty();
@@ -27,7 +28,7 @@ function preview() {
   const model = connected ? el("models").value : el("target").value;
   const p = prepared = meeting.preview(el("question").value, {
     mode: el("mode").value, manual: el("manual").value, excluded, model,
-    continuing: !connected && el("continuing").checked
+    compactEco: el("compactEco").checked, continuing: !connected && el("continuing").checked
   });
   el("base").textContent = p.input + " 토큰";
   el("total").textContent = p.total + " 토큰";
@@ -44,6 +45,7 @@ function preview() {
     el("picks").append(button);
   }
   const hints = [];
+  if (p.saved) hints.push("원문보다 "+p.saved+"토큰 줄였습니다. 의미가 다르면 어미 줄이기를 해제하세요.");
   if (p.skipped) hints.push("관련 발언 " + p.skipped + "개가 한도를 넘어 질문만 남았습니다. 한도를 늘리거나 질문만 보내려면 Direct를 선택하세요.");
   else if (!p.picks.length && !p.reused && el("mode").value !== "direct")
     hints.push("추가할 발언이 없어 질문만 준비합니다.");
@@ -53,6 +55,11 @@ function preview() {
   el("hint").textContent = hints.join(" ");
   el("copy").disabled = !!p.skipped;
 }
+let suppressPlayback = 0;
+document.addEventListener("botplaystart",()=>{suppressPlayback++;node?.port.postMessage(true);});
+document.addEventListener("botplayend",()=>setTimeout(()=>{
+  if (--suppressPlayback===0) node?.port.postMessage(false);
+},700));
 let audioCtx, node;
 const queue = [];
 let completed = 0, lost = 0, delays = [];
@@ -73,6 +80,23 @@ function stop() {
   el("listen").textContent = "탭 음성 전사 시작";
   metrics();
 }
+// Keep a single in-flight request for both tab and microphone. Abort queued
+// work before posting; discard cancelled in-flight results without racing
+// the single local decoder, which does not stop when its client disconnects.
+let sttTail = Promise.resolve();
+function decodePCM(pcm, signal) {
+  const result = sttTail.then(async () => {
+    signal.throwIfAborted();
+    const res = await fetch("/stt", {method:"POST", body:pcm,
+      headers:{"Content-Type":"audio/x-pcm","X-Local-Meeting":"1"}});
+    if (!res.ok) throw Error(String(res.status));
+    const {text} = await res.json();
+    signal.throwIfAborted();
+    return text;
+  });
+  sttTail = result.catch(()=>{});
+  return result;
+}
 async function drain(token) {
   if (busy || token !== epoch) return;
   busy = true;
@@ -81,12 +105,13 @@ async function drain(token) {
       const {pcm, end} = queue.shift();
       metrics();
       req = new AbortController();
-      const res = await fetch("/stt", {method:"POST", body:pcm, signal:req.signal,
-        headers:{"Content-Type":"audio/x-pcm","X-Local-Meeting":"1"}});
-      if (token !== epoch) return;
-      if (res.status === 429) {lost++;metrics();continue;}
-      if (!res.ok) throw Error();
-      const {text} = await res.json();
+      let text;
+      try {text = await decodePCM(pcm, req.signal);}
+      catch (error) {
+        if (token !== epoch) return;
+        if (error.message !== "429") throw error;
+        lost++; metrics(); continue;
+      }
       if (token !== epoch) return;
       completed++;
       delays.push(performance.now()-end);
@@ -108,6 +133,7 @@ async function capture(token) {
   await ctx.audioWorklet.addModule("/voice.js");
   if (token !== epoch) return;
   node = new AudioWorkletNode(ctx,"meeting-gate",{channelCountMode:"explicit",channelCount:1});
+  if(suppressPlayback) node.port.postMessage(true);
   node.port.onmessage = ({data})=>{
     if (token !== epoch) return;
     if (queue.length >= 3) {lost++;metrics();return;}
@@ -146,7 +172,7 @@ el("consent").onchange = () => {
   meeting.start(true); controls(); refresh();
 };
 el("add").onclick = () => { meeting.add(el("notes").value); el("notes").value = ""; renderLog(); refresh(); };
-for (const id of ["question","mode","manual","target","continuing"]) el(id).oninput = refresh;
+for (const id of ["question","mode","manual","target","continuing","compactEco"]) el(id).oninput = refresh;
 el("refresh").onclick = refresh;
 el("copy").onclick = async () => {
   const snapshot = prepared;

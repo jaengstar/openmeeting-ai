@@ -34,6 +34,7 @@ def setup():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--setup", action="store_true", help="Install dependencies and test model loading")
+    parser.add_argument("--participant", choices=["mock", "docker"])
     args = parser.parse_args()
     os.chdir(ROOT)
     if args.setup:
@@ -42,6 +43,9 @@ if __name__ == "__main__":
         raise SystemExit("먼저 python run_meet.py --setup 을 실행하세요.")
     else:
         try:
-            sys.exit(subprocess.call([PYTHON, "server.py", "--model", MODEL, "--chatgpt"]))
+            command = [PYTHON, "server.py", "--model", MODEL, "--chatgpt"]
+            if args.participant:
+                command.extend(["--participant", args.participant])
+            sys.exit(subprocess.call(command))
         except KeyboardInterrupt:
             pass

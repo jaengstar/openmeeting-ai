@@ -1,6 +1,7 @@
 // No I/O here. Only the owner-facing UI can export a prompt.
 "use strict";
 const {documentFor, retrieve} = require("./search.js");
+const {compact} = require("./compact.js");
 const encoders = {
   o200k_base: require("gpt-tokenizer/encoding/o200k_base"),
   cl100k_base: require("gpt-tokenizer/encoding/cl100k_base")
@@ -60,7 +61,7 @@ class LocalMeeting {
     for (const line of picks) if (ids.has(line.id)) this.#copied.add(line.id);
   }
 
-  preview(question, {mode="eco", model="gpt-4o", manual="", excluded=[], continuing=false} = {}) {
+  preview(question, {mode="eco", model="gpt-4o", manual="", excluded=[], compactEco=false, continuing=false} = {}) {
     if (!this.active) throw Error("inactive meeting");
     const q = question.trim();
     if (!q || !Object.hasOwn(budgets,mode)) throw Error("invalid request");
@@ -83,7 +84,11 @@ class LocalMeeting {
 
     const render = lines => [...lines.map(x=>x.body),q].join("\n");
     // Measure the actual message including separators. Keep multi-part evidence atomic.
-    const candidate = render(relevant);
+    const raw = render(relevant);
+    const shorter = compactEco && mode==="eco" && relevant.length
+      ? render(relevant.map(line=>({body:compact(line.body)}))) : raw;
+    const saved = shorter !== raw ? Math.max(0,tokens(raw)-tokens(shorter)) : 0;
+    const candidate = saved ? shorter : raw;
     const proposed = candidate===q ? input : tokens(candidate);
     const skipped = proposed-input > cap ? relevant.length : 0;
     const picks = skipped ? [] : relevant;
@@ -92,7 +97,7 @@ class LocalMeeting {
     // Clean lines end in a non-space. A newline before the next line is a BPE boundary.
     if (!this.#full.has(encoding))
       this.#full.set(encoding,tokens(this.lines.map(x=>x.body+"\n").join("")));
-    return {prompt,picks,skipped,reused,cap,input,total,extra:total-input,
+    return {prompt,picks,saved: skipped ? 0 : saved,skipped,reused,cap,input,total,extra:total-input,
       full:this.#full.get(encoding)+input,manual:reference,encoding,known,model};
   }
 }
