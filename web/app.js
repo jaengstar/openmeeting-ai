@@ -112,6 +112,7 @@ async function capture(token) {
   node.connect(ctx.destination);
 }
 function reset() {
+  document.dispatchEvent(new Event("meetingend"));
   stop(); completed = lost = 0; delays=[]; metrics(); meeting.end(); excluded = [];
   for (const id of ["notes","manual","question"]) el(id).value = "";
   el("mode").value = "lean"; el("consent").checked = false;

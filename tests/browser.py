@@ -54,6 +54,44 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     page.uncheck("#consent")
     assert not page.inner_text("#log") and page.is_disabled("#copy")
     assert not errors and not external and len(calls)==1, (errors,external,calls)
+    # No external login or model traffic. Exercise the actual browser approval gate.
+    class FakePlan:
+        key = "test-only"
+        lock = threading.Lock()
+        prompts = []
+        def execute(self, action, payload):
+            assert action == "state"
+            return dict(active="test",accounts={"test":"mock"},models={"test-model":"모의 모델"},
+                        ticket="demo",requests=len(self.prompts))
+        def ask(self, model, prompt, ticket):
+            assert model=="test-model" and ticket=="demo"
+            self.prompts.append(prompt)
+            yield {"delta":"테스트 응답"}
+            yield {"done":True,"input":12,"output":3}
+    server.plan = FakePlan()
+    demo = b.new_page()
+    demo.on("pageerror",lambda e: errors.append(str(e)))
+    demo.on("request", lambda r: external.append(r.url) if not r.url.startswith(url+"/") else None)
+    demo.once("dialog", lambda d: d.accept())
+    demo.goto(url+"/#connect=test-only")
+    demo.locator("#ask").wait_for()
+    assert "#connect" not in demo.url
+    demo.check("#consent")
+    demo.fill("#notes","일정은 수요일입니다.\n비공개 자료가 있습니다.")
+    demo.click("#add")
+    demo.fill("#question","일정은 언제야?")
+    prompt = demo.input_value("#out")
+    assert "수요일" in prompt and "비공개" not in prompt
+    demo.once("dialog", lambda d: d.dismiss())
+    demo.click("#ask")
+    assert not server.plan.prompts
+    demo.once("dialog", lambda d: d.accept())
+    demo.click("#ask")
+    demo.get_by_text("답변 완료").wait_for(timeout=5000)
+    assert demo.inner_text("#answer")=="테스트 응답"
+    assert server.plan.prompts==[prompt]
+    demo.click("#clear")
+    assert not demo.inner_text("#answer") and not errors and not external
     b.close()
     server.shutdown()
     print("PASS — synthetic tab audio, local transport, clipboard, reset, mobile width, no external requests")

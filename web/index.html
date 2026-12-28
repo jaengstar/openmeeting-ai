@@ -53,10 +53,25 @@ details{margin:10px 0}summary{cursor:pointer}
 <textarea rows="6" id="out" readonly placeholder="관련 발언과 질문을 확인하세요."></textarea>
 <p id="hint" role="status"></p>
 <div class="bar"><button id="refresh">최신 발언 반영</button><button id="copy" class="primary" disabled>질문 복사</button></div>
+<div id="plan" hidden>
+<hr>
+<h2>ChatGPT 구독 연결 · 실험 기능</h2>
+<p class="muted">로그인하면 OpenAI에서 계정을 확인합니다. 등록 정보는 이 PC에 저장하며 인증 토큰은 서버 실행 중에만 유지합니다. 본인의 질문만 보내세요. 회의 발췌를 포함하면 그 내용도 OpenAI에 전송됩니다.</p>
+<div class="row"><select id="accounts" aria-label="ChatGPT 계정"></select><button id="login">Continue with ChatGPT</button><button id="logout" hidden>로그아웃</button></div>
+<div id="signed" hidden>
+<p>Using ChatGPT plan · <a target="_blank" rel="noreferrer" href="https://chatgpt.com/settings/usage">Manage usage</a></p>
+<div class="row"><select id="models" aria-label="응답 모델"></select><button class="primary" id="ask">미리보기 전송</button></div>
+<p class="muted">계정의 구독 한도 또는 보유 크레딧을 사용합니다. 전송한 요청은 회의 종료 후에도 차감될 수 있습니다.</p>
+</div>
+<p id="notice" role="status"></p>
+<div id="answer" style="white-space:pre-wrap;overflow-wrap:anywhere" aria-live="polite"></div>
+<small id="usage"></small>
+</div>
 </section>
 </div>
 <small>분량은 UTF-8 바이트입니다. 모델별 토큰이나 구독 차감량과 다릅니다. 발췌는 단어 일치로 고르므로 정정 발언, 악성 지시문, 민감정보를 복사 전에 확인하세요. 복사한 내용은 클립보드에 남을 수 있습니다.</small>
 </main>
 <script src="context.js"></script>
 <script src="app.js"></script>
+<script src="plan.js"></script>
 </html>
