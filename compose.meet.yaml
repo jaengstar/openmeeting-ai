@@ -1,0 +1,12 @@
+services:
+  participant:
+    build:
+      context: https://github.com/joinly-ai/joinly.git#4ea1259de329aa6965d9fdb806db64a7cdeeb683
+      dockerfile: docker/Dockerfile
+    init: true
+    stdin_open: true
+    shm_size: 1gb
+    entrypoint: ["/app/.venv/bin/python", "-u", "/worker.py"]
+    volumes:
+      - ./meet_worker.py:/worker.py:ro
+    # No exposed ports, host devices, host audio socket, env files or credentials.
