@@ -19,6 +19,7 @@ function renderLog() {
 function controls() {
   el("add").disabled = el("notes").disabled = !el("consent").checked;
   el("listen").disabled = !available || !el("consent").checked;
+  document.dispatchEvent(new Event("sttavailability"));
 }
 function preview() {
   empty();
@@ -73,6 +74,23 @@ function stop() {
   el("listen").textContent = "탭 음성 전사 시작";
   metrics();
 }
+// Keep a single in-flight request for both tab and microphone. Abort queued
+// work before posting; discard cancelled in-flight results without racing
+// the single local decoder, which does not stop when its client disconnects.
+let sttTail = Promise.resolve();
+function decodePCM(pcm, signal) {
+  const result = sttTail.then(async () => {
+    signal.throwIfAborted();
+    const res = await fetch("/stt", {method:"POST", body:pcm,
+      headers:{"Content-Type":"audio/x-pcm","X-Local-Meeting":"1"}});
+    if (!res.ok) throw Error(String(res.status));
+    const {text} = await res.json();
+    signal.throwIfAborted();
+    return text;
+  });
+  sttTail = result.catch(()=>{});
+  return result;
+}
 async function drain(token) {
   if (busy || token !== epoch) return;
   busy = true;
@@ -81,12 +99,13 @@ async function drain(token) {
       const {pcm, end} = queue.shift();
       metrics();
       req = new AbortController();
-      const res = await fetch("/stt", {method:"POST", body:pcm, signal:req.signal,
-        headers:{"Content-Type":"audio/x-pcm","X-Local-Meeting":"1"}});
-      if (token !== epoch) return;
-      if (res.status === 429) {lost++;metrics();continue;}
-      if (!res.ok) throw Error();
-      const {text} = await res.json();
+      let text;
+      try {text = await decodePCM(pcm, req.signal);}
+      catch (error) {
+        if (token !== epoch) return;
+        if (error.message !== "429") throw error;
+        lost++; metrics(); continue;
+      }
       if (token !== epoch) return;
       completed++;
       delays.push(performance.now()-end);

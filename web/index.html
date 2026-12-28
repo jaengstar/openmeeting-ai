@@ -43,6 +43,12 @@ details{margin:10px 0}summary{cursor:pointer}
 </section>
 <section>
 <div class="bar"><h2>질문 준비</h2><select id="mode" aria-label="발췌 범위"><option value="direct">Direct · 질문만</option><option value="eco" selected>Eco · +50 토큰</option><option value="balanced">Balanced · +150 토큰</option><option value="deep">Deep · +500 토큰</option></select></div>
+<div class="row">
+<select id="micDevice" aria-label="질문용 마이크" disabled><option value="">기본 마이크</option></select>
+<button id="ptt" disabled aria-pressed="false" aria-keyshortcuts="Shift+F8" style="touch-action:none;user-select:none">누르고 질문</button>
+<button id="micCancel" hidden>질문 취소</button>
+</div>
+<small id="micStatus" role="status">전사기 준비와 참석자 동의 후 사용 가능합니다.</small>
 <textarea rows="2" id="question" aria-label="질문" placeholder="예) 결제 테스트 담당자는 누구야?"></textarea>
 <div id="localOptions">
 <label>복사 대상 모델 <select id="target">
@@ -85,5 +91,6 @@ details{margin:10px 0}summary{cursor:pointer}
 </main>
 <script src="context.js"></script>
 <script src="app.js"></script>
+<script src="mic.js"></script>
 <script src="plan.js"></script>
 </html>

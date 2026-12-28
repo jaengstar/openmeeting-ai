@@ -13,6 +13,7 @@ from pathlib import Path
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/plan.js": ("plan.js", "text/javascript"),
           "/voice.js": ("voice.js", "text/javascript"), "/": ("index.html", "text/html"), "/context.js": ("context.bundle.js", "text/javascript"),
+          "/mic.js": ("mic.js", "text/javascript"),
           "/app.js": ("app.js", "text/javascript")}
 
 
