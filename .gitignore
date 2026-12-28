@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.env*
+*.wav
+*.webm
+*.pcm
+*.srt
+*.vtt
+*.jsonl
+*.log
+models/
+recordings/
