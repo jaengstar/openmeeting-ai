@@ -24,3 +24,11 @@ test("long speech bounded to 8 s without dropping samples",()=>{
   const out=feed([18100,1],[500,0]);
   assert.deepEqual(out.map(x=>x[0]),[128000,128000,41600]);
 });
+test("one simulated hour of silence emits zero segments",()=>{
+  let count = 0;
+  const gate = new Gate(()=>count++);
+  const silence = new Float32Array(16000);
+  for(let i=0;i<3600;i++) gate.push(silence);
+  assert.equal(count,0);
+  assert.ok(gate.length<=3200);
+});

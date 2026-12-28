@@ -7,8 +7,8 @@
 ## 단계
 
 1. **로컬 맥락 실험** — 수동 붙여넣기, 선택적 탭 전사, 단어 검색, 전송문 미리보기와 복사. 제공자 키 불필요. 사용자가 핵심 배경을 빼거나 관련 없는 발언을 제외할 수 있어야 한다.
-2. **실제 Meet 검증** — 허용된 테스트 회의에 별도 수신 장치로 참가한다. 한국어 전사 누락, 정정 발언, 담당자, 시간, 장시간 CPU 부하를 측정한다. 현재 방식에서 분할 손실이 크면 연속 PCM과 로컬 발화 감지로 교체한다. AI 출력은 재입력하지 않는다.
-3. **개인 구독 연결** — [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)를 검토한다. 사용자가 직접 누른 경우에만 선택한 모델 1개에 전송한다. [구독 이용 조건](https://openai.com/policies/sign-in-with-chatgpt-terms/)에 따라 타인의 발화로 계정을 호출하지 않는다. Claude와 Gemini는 별도 [Claude Console 혜택](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans)과 [Google 개발자 크레딧](https://developers.google.com/profile/help/benefits)을 사용자가 확인한 뒤 선택적으로 연결한다. 유료 대체 경로, 자동 재호출, 세션 쿠키 수집은 금지한다.
+2. **실제 Meet 검증** — 허용된 테스트 회의에 별도 수신 장치로 참가한다. 한국어 전사 누락, 정정 발언, 담당자, 시간, 장시간 CPU 부하를 측정한다. 연속 PCM과 에너지 기반 발화 구분을 적용했다. 실제 회의에서 조용한 화자와 긴 발화의 누락을 측정한다. AI 출력은 재입력하지 않는다.
+3. **개인 구독 연결** — [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)를 선택 기능으로 연결했다. 실제 계정 권한과 응답은 검증 전이다. 사용자가 직접 누른 경우에만 선택한 모델 1개에 전송한다. [구독 이용 조건](https://openai.com/policies/sign-in-with-chatgpt-terms/)에 따라 타인의 발화로 계정을 호출하지 않는다. Claude와 Gemini는 별도 [Claude Console 혜택](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans)과 [Google 개발자 크레딧](https://developers.google.com/profile/help/benefits)을 사용자가 확인한 뒤 선택적으로 연결한다. 유료 대체 경로, 자동 재호출, 세션 쿠키 수집은 금지한다.
 4. **음성 왕복** — 질문은 별도의 로컬 마이크 버튼으로 수집한다. 답변은 한국어 합성 후 [Joinly](https://github.com/joinly-ai/joinly)로 전달한다. Joinly의 수신 전사와 탭 전사를 이중 실행하지 않는다. 중간 정지와 회의별 문맥 삭제를 검증한다.
 
 ## 비용과 품질을 함께 측정하는 방법

@@ -38,7 +38,7 @@ function preview() {
     el("picks").append(button);
   }
   if (!p.picks.length && el("mode").value !== "off")
-    el("hint").textContent = p.skipped ? "한도 때문에 발췌를 생략했습니다." : "관련 발언이 없어 질문만 복사됩니다.";
+    el("hint").textContent = p.skipped ? "한도 때문에 발췌를 생략했습니다." : "관련 발언이 없어 질문만 준비합니다.";
   if (p.manual && p.manual < p.input) el("hint").textContent = "질문 자체가 비교문보다 깁니다.";
   el("copy").disabled = false;
 }
@@ -138,7 +138,7 @@ el("add").onclick = () => { meeting.add(el("notes").value); el("notes").value = 
 for (const id of ["question","mode","manual"]) el(id).oninput = refresh;
 el("refresh").onclick = refresh;
 el("copy").onclick = async () => {
-  try { await navigator.clipboard.writeText(el("out").value); el("hint").textContent = "복사했습니다. 외부 AI에는 아직 보내지 않았습니다."; }
+  try { await navigator.clipboard.writeText(el("out").value); el("hint").textContent = "복사했습니다. 복사 동작은 AI를 호출하지 않습니다."; }
   catch {el("out").select();el("hint").textContent="선택된 문장을 직접 복사하세요.";}
 };
 
