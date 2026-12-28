@@ -27,7 +27,7 @@ function preview() {
   const model = connected ? el("models").value : el("target").value;
   const p = prepared = meeting.preview(el("question").value, {
     mode: el("mode").value, manual: el("manual").value, excluded, model,
-    continuing: !connected && el("continuing").checked
+    compactEco: el("compactEco").checked, continuing: !connected && el("continuing").checked
   });
   el("base").textContent = p.input + " 토큰";
   el("total").textContent = p.total + " 토큰";
@@ -44,6 +44,7 @@ function preview() {
     el("picks").append(button);
   }
   const hints = [];
+  if (p.saved) hints.push("원문보다 "+p.saved+"토큰 줄였습니다. 의미가 다르면 어미 줄이기를 해제하세요.");
   if (p.skipped) hints.push("관련 발언 " + p.skipped + "개가 한도를 넘어 질문만 남았습니다. 한도를 늘리거나 질문만 보내려면 Direct를 선택하세요.");
   else if (!p.picks.length && !p.reused && el("mode").value !== "direct")
     hints.push("추가할 발언이 없어 질문만 준비합니다.");
@@ -146,7 +147,7 @@ el("consent").onchange = () => {
   meeting.start(true); controls(); refresh();
 };
 el("add").onclick = () => { meeting.add(el("notes").value); el("notes").value = ""; renderLog(); refresh(); };
-for (const id of ["question","mode","manual","target","continuing"]) el(id).oninput = refresh;
+for (const id of ["question","mode","manual","target","continuing","compactEco"]) el(id).oninput = refresh;
 el("refresh").onclick = refresh;
 el("copy").onclick = async () => {
   const snapshot = prepared;
