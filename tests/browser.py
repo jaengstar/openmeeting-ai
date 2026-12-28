@@ -111,6 +111,11 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     demo.click("#listen")
     demo.get_by_text("목요일로 변경",exact=False).last.wait_for(timeout=12000)
     assert not server.plan.prompts and "0회" in demo.inner_text("#state")
+    # A correction that arrives after the preview must be reviewed before sending.
+    assert "월요일" in demo.input_value("#out")
+    demo.click("#ask")
+    assert "새 발언" in demo.inner_text("#notice") and not server.plan.prompts
+    assert "목요일" in demo.input_value("#out")
     demo.click("#refresh")
     assert demo.is_hidden("#localOptions")
     assert "미등록" in demo.inner_text("#compare")

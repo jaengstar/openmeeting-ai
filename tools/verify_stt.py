@@ -17,6 +17,7 @@ def normalize(text):
 
 
 def score(rows, transcribe, root):
+    root = root.resolve()
     elapsed = []
     matched = 0
     for row in rows:

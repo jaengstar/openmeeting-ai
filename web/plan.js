@@ -153,8 +153,14 @@
       preview();
       return notice("모델과 미리보기를 다시 확인하세요.");
     }
+    // Statements transcribed after the preview may correct its evidence.
+    preview();
+    if (prepared?.prompt !== prompt)
+      return notice("새 발언이 반영되어 미리보기가 바뀌었습니다. 확인 후 다시 전송하세요.");
+    const waiting = queue.length + Number(busy);
     if (prepared.skipped) return notice("발췌 한도를 늘리거나 Direct를 선택하세요.");
-    if (!confirm(model+" · 예상 입력 "+prepared.total+" 토큰 (본문)\n아래 내용만 1회 보내시겠습니까? 구독 사용량이 차감될 수 있습니다.\n\n"+prompt)) return;
+    if (!confirm(model+" · 예상 입력 "+prepared.total+" 토큰 (본문)\n아래 내용만 1회 보내시겠습니까? 구독 사용량이 차감될 수 있습니다."+
+        (waiting ? "\n아직 전사 중인 음성 "+waiting+"개는 포함되지 않았습니다." : "")+"\n\n"+prompt)) return;
     revision++;
     attempt = {ticket, stopped:false, voice:window.meetingTTS.begin()};
     submitted = true;

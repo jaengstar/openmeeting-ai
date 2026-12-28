@@ -183,8 +183,12 @@ def make_server(port, transcribe=None):
 
 
 def local_whisper(model_path):
+    directory = Path(model_path).resolve(strict=True)
+    # Without this file faster-whisper can try a separate online tokenizer.
+    if not (directory / "tokenizer.json").is_file():
+        raise FileNotFoundError("Local model requires tokenizer.json")
     from faster_whisper import WhisperModel
-    model = WhisperModel(str(Path(model_path).resolve(strict=True)),
+    model = WhisperModel(str(directory),
                          device="cpu", compute_type="int8", local_files_only=True)
 
     def transcribe(blob):

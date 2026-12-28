@@ -62,15 +62,33 @@ document.addEventListener("botplayend",()=>setTimeout(()=>{
 },700));
 let audioCtx, node;
 const queue = [];
-let completed = 0, lost = 0, delays = [];
+let completed = 0, lost = 0, blank = 0, delays = [];
+let previous = "", gap = false, failures = 0;
+// Only compare adjacent segments that share PCM. Preserve a repeated name or
+// correction in a new utterance. Allow punctuation and spacing to differ.
+function withoutOverlap(previous, text) {
+  const letters = /[\p{L}\p{N}]/gu;
+  const suffix = (previous.match(letters) || []).join("").slice(-16);
+  const prefix = [...text.matchAll(letters)].slice(0,16);
+  for (let n = prefix.length; n >= 2; n--) {
+    if (!suffix.endsWith(prefix.slice(0,n).map(m=>m[0]).join(""))) continue;
+    const last = prefix[n-1];
+    return text.slice(last.index+last[0].length).replace(/^[\s.,!?。]+/u,"");
+  }
+  return text;
+}
 function metrics() {
   const sorted = [...delays].sort((a,b)=>a-b);
   const pct = k=>Math.round(sorted[Math.ceil(sorted.length*k)-1]||0);
   el("audioStats").textContent = "처리 " + completed + " · 누락 " + lost +
-    " · 대기 " + queue.length + " · 최근 발화 지연 추정 p50 / p95 " + pct(.5) + " / " + pct(.95) + " ms";
+    " · 빈 결과 " + blank + " · 대기 " + queue.length + " · 최근 발화 지연 추정 p50 / p95 " + pct(.5) + " / " + pct(.95) + " ms";
 }
 function stop() {
   epoch++;
+  lost += queue.length + Number(busy);
+  previous = "";
+  gap = false;
+  failures = 0;
   req?.abort(); req = null; busy = false;
   queue.length = 0;
   node?.disconnect(); node = null;
@@ -102,26 +120,34 @@ async function drain(token) {
   busy = true;
   try {
     while (queue.length && token === epoch) {
-      const {pcm, end} = queue.shift();
+      const {pcm, end, overlap} = queue.shift();
       metrics();
       req = new AbortController();
       let text;
       try {text = await decodePCM(pcm, req.signal);}
       catch (error) {
         if (token !== epoch) return;
-        if (error.message !== "429") throw error;
-        lost++; metrics(); continue;
+        // One undecodable segment must not end the whole transcription.
+        if (!["422","429"].includes(error.message) || ++failures >= 3) throw error;
+        lost++; previous=""; metrics(); continue;
       }
+      failures = 0;
       if (token !== epoch) return;
       completed++;
-      delays.push(performance.now()-end);
-      if (delays.length > 200) delays.shift();
-      if (text) {meeting.add(text);renderLog();}
+      const fresh = overlap ? withoutOverlap(previous, text) : text;
+      previous = text;
+      if (!text.trim()) blank++;
+      if (fresh.trim()) {
+        meeting.add(fresh);
+        renderLog();
+        delays.push(performance.now()-end);
+        if (delays.length > 200) delays.shift();
+      }
       metrics();
     }
   } catch {
     if (token === epoch) {
-      lost += queue.length + 1; stop();
+      stop();
       el("status").textContent = "전사 오류로 중지했습니다. 로컬 전사기를 확인하세요.";
     }
   } finally { if (token === epoch) busy=false; }
@@ -136,8 +162,11 @@ async function capture(token) {
   if(suppressPlayback) node.port.postMessage(true);
   node.port.onmessage = ({data})=>{
     if (token !== epoch) return;
-    if (queue.length >= 3) {lost++;metrics();return;}
-    queue.push({pcm:data.pcm, end:performance.now()-data.tailMs});
+    if (queue.length >= 6) {lost++;gap=true;metrics();return;}
+    const deliveryMs = Math.max(0, (ctx.currentTime - data.at) * 1000);
+    queue.push({pcm:data.pcm, overlap:data.overlap && !gap,
+      end:performance.now()-data.tailMs-deliveryMs});
+    gap = false;
     metrics();
     drain(token);
   };
@@ -150,7 +179,7 @@ async function capture(token) {
 }
 function reset() {
   document.dispatchEvent(new Event("meetingend"));
-  stop(); completed = lost = 0; delays=[]; metrics(); meeting.end(); excluded = [];
+  stop(); completed = lost = blank = 0; delays=[]; metrics(); meeting.end(); excluded = [];
   for (const id of ["notes","manual","question"]) el(id).value = "";
   el("mode").value = "eco"; el("continuing").checked = false; el("consent").checked = false;
   el("status").textContent = ""; empty(); controls(); renderLog();
