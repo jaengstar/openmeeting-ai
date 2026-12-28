@@ -1,7 +1,9 @@
 """Single-user loopback server. Only accept audio from the local project page."""
 import argparse
+import errno
 from contextlib import closing, suppress
 import secrets
+import signal
 from urllib.parse import parse_qs, urlsplit
 import io
 import wave
@@ -194,6 +196,33 @@ def local_whisper(model_path):
     return transcribe
 
 
+def shutdown(server):
+    """Leave the meeting and revoke the ChatGPT grant within a bounded time."""
+    if server.participant:
+        server.participant.close()
+    plan = server.plan
+    if not plan:
+        return
+    # An unfinished answer holds plan.lock. Cancel it instead of waiting for it.
+    attempt = plan.attempt
+    if attempt:
+        with suppress(Exception):
+            plan.cancel(attempt["ticket"])
+    if not plan.lock.acquire(timeout=8):
+        print("ChatGPT 연결을 해제하지 못했습니다. ChatGPT 설정에서 확인하세요.")
+        return
+    try:
+        if plan.logout().get("warning"):
+            print("ChatGPT 설정에서 연결 해제 상태를 확인하세요.")
+        plan.client.close()
+    finally:
+        plan.lock.release()
+
+
+def interrupt(*_):
+    raise KeyboardInterrupt
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8765)
@@ -203,7 +232,17 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not (WEB / "context.bundle.js").is_file():
         parser.error("Run npm ci and npm run build before starting the server.")
-    with make_server(args.port, local_whisper(args.model) if args.model else None) as server:
+    try:
+        server = make_server(args.port, local_whisper(args.model) if args.model else None)
+    except OSError as exc:
+        if exc.errno != errno.EADDRINUSE:
+            raise
+        parser.error(f"Port {args.port} is in use. Stop the other server or pass --port.")
+    # A closed terminal window or a stop request needs the same cleanup as Ctrl+C.
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), interrupt)
+    with server:
         if args.participant:
             from meet_bridge import Bridge
             server.participant = Bridge(args.participant)
@@ -221,10 +260,8 @@ if __name__ == "__main__":
         except KeyboardInterrupt:
             pass
         finally:
-            if server.participant:
-                server.participant.close()
-            if server.plan:
-                with server.plan.lock:
-                    if server.plan.logout().get("warning"):
-                        print("ChatGPT 설정에서 연결 해제 상태를 확인하세요.")
-                    server.plan.client.close()
+            # Every step above is time-bounded; a second Ctrl+C must not cut it short.
+            for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+                if hasattr(signal, name):
+                    signal.signal(getattr(signal, name), signal.SIG_IGN)
+            shutdown(server)

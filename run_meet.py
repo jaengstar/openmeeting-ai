@@ -3,14 +3,33 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
+import time
 import venv
 
 ROOT = Path(__file__).resolve().parent
 ENV = ROOT / ".venv"
 PYTHON = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 MODEL = ROOT / "models/base"
+
+
+def launch(command, grace=45):
+    """Let Ctrl+C reach the server and wait until it leaves Meet and signs out."""
+    child = subprocess.Popen(command)
+    # subprocess.call() would kill the server 0.25 s after Ctrl+C.
+    signal.signal(signal.SIGTERM, lambda *_: child.terminate())
+    deadline = None
+    while True:
+        try:
+            left = None if deadline is None else max(0, deadline - time.monotonic())
+            return child.wait(left)
+        except KeyboardInterrupt:
+            deadline = deadline or time.monotonic() + grace
+        except subprocess.TimeoutExpired:
+            child.kill()
+            return child.wait()
 
 
 def setup():
@@ -42,10 +61,7 @@ if __name__ == "__main__":
     elif not all(p.is_file() for p in (PYTHON, MODEL / "model.bin", ROOT / "web/context.bundle.js")):
         raise SystemExit("먼저 python run_meet.py --setup 을 실행하세요.")
     else:
-        try:
-            command = [PYTHON, "server.py", "--model", MODEL, "--chatgpt"]
-            if args.participant:
-                command.extend(["--participant", args.participant])
-            sys.exit(subprocess.call(command))
-        except KeyboardInterrupt:
-            pass
+        command = [PYTHON, "server.py", "--model", MODEL, "--chatgpt"]
+        if args.participant:
+            command.extend(["--participant", args.participant])
+        sys.exit(launch(command))
