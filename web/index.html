@@ -60,6 +60,17 @@ details{margin:10px 0}summary{cursor:pointer}
 <textarea rows="6" id="out" readonly placeholder="관련 발언과 질문을 확인하세요."></textarea>
 <p id="hint" role="status"></p>
 <div class="bar"><button id="refresh">최신 발언 반영</button><button id="copy" class="primary" disabled>질문 복사</button></div>
+<hr>
+<div class="bar">
+<label><input type="checkbox" id="ttsEnabled" autocomplete="off"> 답변 음성 재생</label>
+<button id="ttsStop" disabled>음성 정지</button>
+</div>
+<div class="row">
+<label>속도 <select id="ttsRate"><option value="135">느리게</option><option selected value="165">보통</option><option value="205">빠르게</option></select></label>
+<label>볼륨 <input id="ttsVolume" type="range" min="0" max="100" value="75"></label>
+<button id="ttsTest">시험 재생</button>
+</div>
+<small id="ttsStatus" role="status">로컬 eSpeak NG 설치 필요 · 시험도 선택된 출력으로 재생됩니다.</small>
 <div id="plan" hidden>
 <hr>
 <h2>ChatGPT 구독 연결 · 실험 기능</h2>
@@ -85,5 +96,6 @@ details{margin:10px 0}summary{cursor:pointer}
 </main>
 <script src="context.js"></script>
 <script src="app.js"></script>
+<script src="tts.js"></script>
 <script src="plan.js"></script>
 </html>
