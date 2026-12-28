@@ -104,6 +104,14 @@ navigator.mediaDevices.getDisplayMedia = async () => {
 """
 
 
+def wait_for(page, condition, arg=None, timeout=10):
+    # page.wait_for_function() can need eval(), which the app's CSP forbids.
+    deadline = time.monotonic() + timeout
+    while not page.evaluate(condition, arg):
+        assert time.monotonic() < deadline, condition
+        page.wait_for_timeout(30)
+
+
 def soak(model, clips, seconds, interval):
     import psutil
     from playwright.sync_api import sync_playwright
@@ -145,7 +153,7 @@ def soak(model, clips, seconds, interval):
         page.goto(base)
         page.check("#consent")
         page.click("#listen")
-        page.wait_for_function("() => !!node?.port.onmessage")
+        wait_for(page, "() => !!node?.port.onmessage")
         start = time.monotonic()
         hits, counts = [0]*3, [0]*3
         patterns = [pattern for _, pattern in agenda()]

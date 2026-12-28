@@ -2,6 +2,7 @@
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -11,6 +12,15 @@ from server import make_server
 
 responses = iter(["배포는 다음 주 목요일", "목요일 오후입니다.", "오후입니다. 취소합니다.", ""])
 urls = []
+
+def wait_for(page, condition, arg=None, timeout=10):
+    # page.wait_for_function() can need eval(), which the app's CSP forbids.
+    deadline = time.monotonic() + timeout
+    while not page.evaluate(condition, arg):
+        assert time.monotonic() < deadline, condition
+        page.wait_for_timeout(30)
+
+
 broken = []
 
 
@@ -44,7 +54,7 @@ with make_server(0, transcribe) as server, sync_playwright() as p:
         };
     }""")
     page.click("#listen")
-    page.wait_for_function("() => bad.getTracks().every(t=>t.readyState==='ended')")
+    wait_for(page, "() => bad.getTracks().every(t=>t.readyState==='ended')")
     page.evaluate("""() => {
         navigator.mediaDevices.getDisplayMedia = async () => {
             window.silent = new MediaStream((await synthetic()).getVideoTracks());
@@ -52,11 +62,11 @@ with make_server(0, transcribe) as server, sync_playwright() as p:
         };
     }""")
     page.click("#listen")
-    page.wait_for_function("() => silent.getTracks().every(t=>t.readyState==='ended')")
+    wait_for(page, "() => silent.getTracks().every(t=>t.readyState==='ended')")
     assert not any(x.endswith("/stt") for x in urls)
     page.evaluate("() => {navigator.mediaDevices.getDisplayMedia = synthetic}")
     page.click("#listen")
-    page.wait_for_function("() => !!node?.port.onmessage")
+    wait_for(page, "() => !!node?.port.onmessage")
     page.evaluate("""() => {
         window.sendPCM = overlap => node.port.onmessage({data:{
             pcm:new Int16Array(16000), tailMs:400, overlap, at:audioCtx.currentTime
@@ -64,23 +74,23 @@ with make_server(0, transcribe) as server, sync_playwright() as p:
         sendPCM(false);
         sendPCM(true);
     }""")
-    page.wait_for_function("() => completed === 2")
+    wait_for(page, "() => completed === 2")
     assert page.inner_text("#log").count("목요일") == 1
     page.evaluate("sendPCM(false)")
-    page.wait_for_function("() => completed === 3")
+    wait_for(page, "() => completed === 3")
     assert "취소합니다" in page.inner_text("#log")
     page.evaluate("sendPCM(false)")
-    page.wait_for_function("() => completed === 4")
+    wait_for(page, "() => completed === 4")
     assert "빈 결과 1" in page.inner_text("#audioStats")
     assert page.evaluate("delays.length") == 3
     page.evaluate("() => {sendPCM(false); sendPCM(false); document.querySelector('#listen').click()}")
     assert "누락 2" in page.inner_text("#audioStats")
     page.click("#listen")
-    page.wait_for_function("() => !!node?.port.onmessage")
+    wait_for(page, "() => !!node?.port.onmessage")
     before = page.evaluate("completed")
     broken.append(ValueError())
     page.evaluate("() => {sendPCM(false); sendPCM(false)}")
-    page.wait_for_function("n => completed === n", arg=before + 1)
+    wait_for(page, "n => completed === n", arg=before + 1)
     assert page.inner_text("#listen") == "전사 중지", "one bad segment stopped transcription"
     broken.extend(ValueError() for _ in range(3))
     page.evaluate("() => {sendPCM(false); sendPCM(false); sendPCM(false)}")
