@@ -503,7 +503,7 @@ class PlanTest(unittest.TestCase):
 
         self.override[API + "/models"] = slow_catalog
         with patch("chatgpt.time.monotonic", side_effect=lambda:clock):
-            with self.assertRaisesRegex(Problem, "expired"):
+            with self.assertRaisesRegex(Problem, "models"):
                 self.ask()
         self.assertFalse(self.inferences())
 
