@@ -220,6 +220,7 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
         room.check("#consent")
         room.click("#participant summary")
         room.fill("#botUrl","https://meet.google.com/abc-defg-hij")
+        room.once("dialog", lambda d: d.accept())
         room.click("#joinBot")
         room.click("#muteBot")
         room.check("#relay")
