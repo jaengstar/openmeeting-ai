@@ -174,6 +174,36 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     assert demo.locator("#signed").is_hidden() and not demo.is_checked("#consent")
     demo.click("#clear")
     assert not demo.inner_text("#answer") and not errors and not external
+    # Use a synthetic microphone and the real AudioWorklet. No automatic inference.
+    demo.add_init_script("""navigator.mediaDevices.getUserMedia = async () => {
+      const sound = new AudioContext();
+      const tone = sound.createOscillator(), sink = sound.createMediaStreamDestination();
+      tone.connect(sink); tone.start();
+      window.testMic = sink.stream;
+      return sink.stream;
+    }""")
+    demo.goto(url)
+    demo.check("#consent")
+    demo.locator("#ptt:enabled").wait_for(timeout=3000)
+    mic_start = len(calls)
+    demo.keyboard.down("Shift")
+    demo.keyboard.down("F8")
+    demo.locator('#ptt[aria-pressed=true]').wait_for(timeout=5000)
+    demo.keyboard.press("Escape")
+    demo.keyboard.up("F8")
+    demo.keyboard.up("Shift")
+    assert not demo.input_value("#question") and len(calls)==mic_start
+    assert demo.evaluate("testMic.getAudioTracks()[0].readyState")=="ended"
+    demo.locator("#ptt").hover()
+    demo.mouse.down()
+    demo.locator('#ptt[aria-pressed=true]').wait_for(timeout=5000)
+    demo.wait_for_timeout(600)  # Generate >200ms of non-silent input.
+    demo.mouse.up()
+    demo.get_by_text("질문 입력 완료",exact=False).wait_for(timeout=5000)
+    assert "목요일" in demo.input_value("#question") and "목요일" in demo.input_value("#out")
+    assert len(calls)==mic_start+1 and not demo.inner_text("#log")
+    assert demo.evaluate("testMic.getAudioTracks()[0].readyState")=="ended"
+    assert len(server.plan.prompts)==2 and not errors and not external
     b.close()
     server.shutdown()
     print("PASS — synthetic tab audio, local transport, clipboard, reset, mobile width, no external requests")
