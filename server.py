@@ -16,6 +16,9 @@ ASSETS = {"/plan.js": ("plan.js", "text/javascript"),
           "/app.js": ("app.js", "text/javascript")}
 
 
+ASSETS["/tts.js"] = ("tts.js", "text/javascript")
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -129,6 +132,9 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("Origin") != "http://" + self.server.host
                 or self.headers.get("X-Local-Meeting") != "1"):
             return self.reply({}, 403)
+        if self.path == "/tts":
+            import tts
+            return tts.serve(self, tts.EspeakNG())
         if self.path.startswith("/plan/"):
             return self.plan_request()
         if self.path != "/stt":
