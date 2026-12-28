@@ -1,9 +1,11 @@
 # OpenMeeting AI
 
-> **통합 테스트** · [PC 설치, 두 기기 시험 절차와 검증 결과](docs/INTEGRATION.md) · `python run_meet.py --setup` 후 `python run_meet.py`
+> **ABCD 검증 전용** · [로컬 실기 체크리스트](docs/LOCAL_CHECKS.md)
+
+> **이전 통합 테스트** · [PC 설치, 두 기기 시험 절차와 검증 결과](docs/INTEGRATION.md) · `python run_meet.py --setup` 후 `python run_meet.py`
 **Google Meet에서 질문할 때 필요한 발언만 고르는 로컬 도구** · 한국어 프로토타입
 
-참석자 동의 후 회의 발언을 로컬에 모읍니다. 질문을 적으면 관련된 발언을 찾아 미리 보여줍니다. 복사한 텍스트를 본인의 ChatGPT, Claude 또는 Gemini에 직접 붙여 넣어 사용합니다. 선택적으로 본인의 ChatGPT 구독을 연결해 응답을 스트리밍할 수 있습니다. 봇 입장과 회의 음성 송출은 아직 지원하지 않습니다.
+참석자 동의 후 회의 발언을 로컬에 모읍니다. 질문을 적으면 관련된 발언을 찾아 미리 보여줍니다. 복사한 텍스트를 본인의 ChatGPT, Claude 또는 Gemini에 직접 붙여 넣어 사용합니다. 선택적으로 본인의 ChatGPT 구독을 연결해 응답을 스트리밍할 수 있습니다. 이 브랜치에서는 마이크 질문, 한국어 음성 답변, 선택적 Joinly 참가자 송출과 Eco 압축을 시험할 수 있습니다.
 
 ## 1분 체험
 

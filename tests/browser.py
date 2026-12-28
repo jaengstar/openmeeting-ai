@@ -119,11 +119,14 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     demo.select_option("#models","test-model")
     assert "o200k_base" in demo.inner_text("#compare")
     prompt = demo.input_value("#out")
+    assert "민지" in prompt and "목요일" in prompt and "월요일" not in prompt
+    demo.uncheck("#compactEco")
+    prompt = demo.input_value("#out")
     assert prompt == "배포 담당자는 민지입니다.\n배포 일정은 목요일로 변경됐습니다.\n최신 배포 일정과 담당자는 누구야?"
     def cancel(d):
         assert demo_total in d.message and prompt in d.message
         d.dismiss()
-    demo.click("summary")
+    demo.click("details:has(#manual) > summary")
     demo.fill("#manual", "짧게")
     assert demo.is_disabled("#copy")
     demo.click("#ask")
@@ -174,6 +177,63 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     assert demo.locator("#signed").is_hidden() and not demo.is_checked("#consent")
     demo.click("#clear")
     assert not demo.inner_text("#answer") and not errors and not external
+    # Use a synthetic microphone and the real AudioWorklet. No automatic inference.
+    demo.add_init_script("""navigator.mediaDevices.getUserMedia = async () => {
+      const sound = new AudioContext();
+      const tone = sound.createOscillator(), sink = sound.createMediaStreamDestination();
+      tone.connect(sink); tone.start();
+      window.testMic = sink.stream;
+      return sink.stream;
+    }""")
+    demo.goto(url)
+    demo.check("#consent")
+    demo.locator("#ptt:enabled").wait_for(timeout=3000)
+    mic_start = len(calls)
+    demo.keyboard.down("Shift")
+    demo.keyboard.down("F8")
+    demo.locator('#ptt[aria-pressed=true]').wait_for(timeout=5000)
+    demo.keyboard.press("Escape")
+    demo.keyboard.up("F8")
+    demo.keyboard.up("Shift")
+    assert not demo.input_value("#question") and len(calls)==mic_start
+    assert demo.evaluate("testMic.getAudioTracks()[0].readyState")=="ended"
+    demo.locator("#ptt").hover()
+    demo.mouse.down()
+    demo.locator('#ptt[aria-pressed=true]').wait_for(timeout=5000)
+    demo.wait_for_timeout(600)  # Generate >200ms of non-silent input.
+    demo.mouse.up()
+    demo.get_by_text("질문 입력 완료",exact=False).wait_for(timeout=5000)
+    assert "목요일" in demo.input_value("#question") and "목요일" in demo.input_value("#out")
+    assert len(calls)==mic_start+1 and not demo.inner_text("#log")
+    assert demo.evaluate("testMic.getAudioTracks()[0].readyState")=="ended"
+    assert len(server.plan.prompts)==2 and not errors and not external
+    # Exercise the actual synthesis and PCM conversion with a mock room.
+    import shutil
+    if shutil.which("espeak-ng"):
+        from meet_bridge import Bridge
+        server.participant = Bridge("mock")
+        room = b.new_page()
+        room.on("pageerror", lambda e: errors.append(str(e)))
+        room.on("request", lambda r: external.append(r.url) if not r.url.startswith(url+"/") else None)
+        room.set_default_timeout(7000)
+        room.goto(url)
+        room.check("#consent")
+        room.click("#participant summary")
+        room.fill("#botUrl","https://meet.google.com/abc-defg-hij")
+        room.once("dialog", lambda d: d.accept())
+        room.click("#joinBot")
+        room.click("#muteBot")
+        room.check("#relay")
+        with room.expect_response(url+"/participant/play") as sent:
+            room.click("#ttsTest")
+        assert sent.value.ok and any(sent.value.request.post_data_buffer)
+        room.get_by_text("재생 완료", exact=True).wait_for()
+        with room.expect_response(url+"/participant/leave") as left:
+            room.uncheck("#consent")
+        assert left.value.ok and not room.is_checked("#relay")
+        assert len(server.plan.prompts)==2 and not errors and not external
+        server.participant.close()
+        print("PASS — Korean TTS to mock participant, consent withdrawal, no extra model call")
     b.close()
     server.shutdown()
     print("PASS — synthetic tab audio, local transport, clipboard, reset, mobile width, no external requests")

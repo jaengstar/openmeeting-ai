@@ -112,6 +112,7 @@
   function cancel() {
     if (!attempt || attempt.stopped) return;
     attempt.stopped = true;
+    window.meetingTTS.stop();
     controls();
     // Ignore late chunks immediately. Keep reading until the server releases
     // the attempt lock, then obtain a fresh ticket without resending the ask.
@@ -155,7 +156,7 @@
     if (prepared.skipped) return notice("발췌 한도를 늘리거나 Direct를 선택하세요.");
     if (!confirm(model+" · 예상 입력 "+prepared.total+" 토큰 (본문)\n아래 내용만 1회 보내시겠습니까? 구독 사용량이 차감될 수 있습니다.\n\n"+prompt)) return;
     revision++;
-    attempt = {ticket, stopped:false};
+    attempt = {ticket, stopped:false, voice:window.meetingTTS.begin()};
     submitted = true;
     ticket = null;
     controls();
@@ -174,7 +175,10 @@
         for (const line of lines) {
           const item = JSON.parse(line);
           if (item.error) throw Error(item.error);
-          if (item.delta) el("answer").textContent += item.delta;
+          if (item.delta) {
+            el("answer").textContent += item.delta;
+            attempt.voice?.chunk(item.delta);
+          }
           if (item.done) {
             completed = true;
             el("usage").textContent = "입력 "+(item.input ?? "미제공")+" · 출력 "+(item.output ?? "미제공")+" 토큰";
@@ -183,8 +187,9 @@
       }
       if (attempt.stopped) return;
       if (!completed || buf) throw Error("incomplete");
+      attempt.voice?.end();
       notice("답변 완료 · 새 질문을 입력하면 다시 전송할 수 있습니다.");
-    } catch(ex) {if (!attempt.stopped) report(ex);}
+    } catch(ex) {window.meetingTTS.stop(); if (!attempt.stopped) report(ex);}
     finally {
       attempt = null;
       try {await sync();} catch {notice("상태 확인에 실패했습니다. 창을 다시 선택해 계정을 확인하세요.");}
