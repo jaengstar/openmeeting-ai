@@ -59,9 +59,10 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
         key = "test-only"
         lock = threading.Lock()
         prompts = []
+        active = "test"
         def execute(self, action, payload):
             assert action == "state"
-            return dict(active="test",accounts={"test":"mock"},models={"test-model":"모의 모델"},
+            return dict(active=self.active,accounts={self.active:"mock"},models={"test-model":"모의 모델"},
                         ticket="demo",requests=len(self.prompts))
         def ask(self, model, prompt, ticket):
             assert model=="test-model" and ticket=="demo"
@@ -90,6 +91,13 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     demo.get_by_text("답변 완료").wait_for(timeout=5000)
     assert demo.inner_text("#answer")=="테스트 응답"
     assert server.plan.prompts==[prompt]
+    demo.locator('#ask:enabled').wait_for(timeout=3000)
+    server.plan.active = "other"
+    demo.evaluate("window.dispatchEvent(new Event('focus'))")
+    demo.locator('#accounts option[value=other]').wait_for(state='attached',timeout=3000)
+    assert not demo.inner_text("#log") and not demo.input_value("#question")
+    assert not demo.input_value("#out") and not demo.inner_text("#answer")
+    assert not demo.is_checked("#consent")
     demo.click("#clear")
     assert not demo.inner_text("#answer") and not errors and not external
     b.close()
