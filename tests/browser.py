@@ -59,14 +59,30 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
         key = "test-only"
         lock = threading.Lock()
         prompts = []
+        active = "test"
+        stopped = threading.Event()
+        def cancel(self, ticket):
+            assert ticket == "demo"
+            self.stopped.set()
+            return {}
         def execute(self, action, payload):
+            if action == "logout":
+                self.active = None
+                return {"warning":"revoke"}
             assert action == "state"
-            return dict(active="test",accounts={"test":"mock"},models={"test-model":"모의 모델"},
+            if not self.active:
+                return dict(active=None, accounts={}, models={}, requests=0)
+            return dict(active=self.active,accounts={self.active:"mock"},models={"test-model":"모의 모델"},
                         ticket="demo",requests=len(self.prompts))
         def ask(self, model, prompt, ticket):
             assert model=="test-model" and ticket=="demo"
             self.prompts.append(prompt)
-            yield {"delta":"테스트 응답"}
+            if len(self.prompts)>1:
+                yield {"delta":"첫 부분"}
+                self.stopped.wait(5)
+                yield {"delta":"늦은 부분"}
+            else:
+                yield {"delta":"테스트 응답"}
             yield {"done":True,"input":12,"output":3}
     server.plan = FakePlan()
     demo = b.new_page()
@@ -90,6 +106,29 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     demo.get_by_text("답변 완료").wait_for(timeout=5000)
     assert demo.inner_text("#answer")=="테스트 응답"
     assert server.plan.prompts==[prompt]
+    demo.locator('#ask:disabled').wait_for(timeout=3000)
+    demo.fill("#question","새 질문")
+    demo.locator('#ask:enabled').wait_for(timeout=3000)
+    server.plan.active = "other"
+    demo.evaluate("window.dispatchEvent(new Event('focus'))")
+    demo.locator('#accounts option[value=other]').wait_for(state='attached',timeout=3000)
+    assert not demo.inner_text("#log") and not demo.input_value("#question")
+    assert not demo.input_value("#out") and not demo.inner_text("#answer")
+    assert not demo.is_checked("#consent")
+    demo.check("#consent")
+    demo.fill("#question","중단할 질문")
+    demo.once("dialog", lambda d: d.accept())
+    demo.click("#ask")
+    demo.get_by_text("첫 부분",exact=True).wait_for(timeout=3000)
+    demo.click("#cancel")
+    assert server.plan.stopped.wait(2)
+    demo.locator('#logout:enabled').wait_for(timeout=3000)
+    assert demo.inner_text("#answer")=="첫 부분" and not demo.inner_text("#usage")
+    assert server.plan.prompts==[prompt,"중단할 질문"]
+    demo.click("#logout")
+    demo.get_by_text("로컬 로그아웃 완료",exact=False).wait_for(timeout=3000)
+    assert not demo.input_value("#question") and not demo.inner_text("#answer")
+    assert demo.locator("#signed").is_hidden() and not demo.is_checked("#consent")
     demo.click("#clear")
     assert not demo.inner_text("#answer") and not errors and not external
     b.close()

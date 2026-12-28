@@ -1,5 +1,6 @@
 """Single-user loopback server. Only accept audio from the local project page."""
 import argparse
+from contextlib import closing, suppress
 import secrets
 from urllib.parse import parse_qs, urlsplit
 import io
@@ -59,6 +60,8 @@ class Handler(BaseHTTPRequestHandler):
             message = "연결되었습니다. 이 창을 닫고 OpenMeeting AI로 돌아가세요."
         except Problem as exc:
             message = "연결하지 못했습니다. 앱에서 권한과 계정을 확인하고 다시 시도하세요. (" + str(exc) + ")"
+            if str(exc) == "scope":
+                message = "계정은 확인했지만 구독 사용 권한이 없습니다. 앱에서 권한을 설정하세요."
         except Exception:
             message = "로그인 응답을 확인할 수 없습니다. 앱에서 다시 연결하세요."
         finally:
@@ -67,38 +70,57 @@ class Handler(BaseHTTPRequestHandler):
 
     def plan_request(self):
         plan = self.server.plan
-        if not plan or not secrets.compare_digest(self.headers.get("X-Meeting-Key",""),plan.key):
-            return self.reply({},403)
+        key = self.headers.get("X-Meeting-Key", "")
+        if not plan or not key.isascii() or not secrets.compare_digest(key, plan.key):
+            return self.reply({}, 403)
         from chatgpt import Problem
-        if not plan.lock.acquire(blocking=False):
-            return self.reply({"error":"busy"},409)
-        streaming = False
         try:
-            length = int(self.headers.get("Content-Length","0"))
+            length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 32768 or self.headers.get_content_type() != "application/json":
-                return self.reply({},400)
+                return self.reply({}, 400)
             self.connection.settimeout(8)
             params = json.loads(self.rfile.read(length))
-            command = self.path[6:]
+            if not isinstance(params, dict):
+                return self.reply({}, 400)
+        except (ValueError, RecursionError, OSError):
+            return self.reply({}, 400)
+
+        command = self.path[6:]
+        # A blocked upstream read holds plan.lock. Only the matching attempt
+        # can be cancelled concurrently, using the same loopback protections.
+        if command == "cancel":
+            try:
+                return self.reply(plan.cancel(params.get("ticket")))
+            except Problem as exc:
+                return self.reply({"error":str(exc)}, 409)
+            except Exception:
+                return self.reply({"error":"network"}, 400)
+        if not plan.lock.acquire(blocking=False):
+            return self.reply({"error":"busy"}, 409)
+        streaming = False
+        try:
             if command != "ask":
-                return self.reply(plan.execute(command,params))
-            if params.get("confirmed") is not True:
-                return self.reply({},400)
+                return self.reply(plan.execute(command, params))
+            if params.get("confirmed") is not True or not all(
+                    isinstance(params.get(k), str) for k in ("model", "prompt", "ticket")):
+                return self.reply({}, 400)
             self.send_response(200)
-            self.send_header("Content-Type","application/x-ndjson")
-            self.send_header("Cache-Control","no-store")
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             streaming = True
-            for item in plan.ask(params["model"], params["prompt"], params["ticket"]):
-                self.wfile.write(json.dumps(item).encode() + b"\n")
-        except (BrokenPipeError,ConnectionResetError):
+            with closing(plan.ask(params["model"], params["prompt"], params["ticket"])) as stream:
+                for item in stream:
+                    self.wfile.write(json.dumps(item).encode() + b"\n")
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
         except Exception as exc:
-            error = {"error": str(exc) if isinstance(exc,Problem) else "provider"}
-            if streaming:
-                self.wfile.write(json.dumps(error).encode() + b"\n")
-            else:
-                self.reply(error,400)
+            error = {"error": str(exc) if isinstance(exc, Problem) else "provider"}
+            with suppress(OSError):
+                if streaming:
+                    self.wfile.write(json.dumps(error).encode() + b"\n")
+                else:
+                    self.reply(error, 400)
         finally:
             plan.lock.release()
 

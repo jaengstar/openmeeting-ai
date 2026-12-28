@@ -58,9 +58,14 @@ details{margin:10px 0}summary{cursor:pointer}
 <h2>ChatGPT 구독 연결 · 실험 기능</h2>
 <p class="muted">로그인하면 OpenAI에서 계정을 확인합니다. 등록 정보는 이 PC에 저장하며 인증 토큰은 서버 실행 중에만 유지합니다. 본인의 질문만 보내세요. 회의 발췌를 포함하면 그 내용도 OpenAI에 전송됩니다.</p>
 <div class="row"><select id="accounts" aria-label="ChatGPT 계정"></select><button id="login">Continue with ChatGPT</button><button id="logout" hidden>로그아웃</button></div>
+<div class="row">
+<button id="grant" hidden>구독 사용 권한 승인</button>
+<button id="resume" hidden>모델 목록 다시 확인</button>
+<a id="manage" target="_blank" rel="noreferrer" href="https://chatgpt.com/settings/usage" hidden>Manage usage</a>
+</div>
 <div id="signed" hidden>
 <p>Using ChatGPT plan · <a target="_blank" rel="noreferrer" href="https://chatgpt.com/settings/usage">Manage usage</a></p>
-<div class="row"><select id="models" aria-label="응답 모델"></select><button class="primary" id="ask">미리보기 전송</button></div>
+<div class="row"><select id="models" aria-label="응답 모델"></select><button class="primary" id="ask">미리보기 전송</button><button id="cancel" hidden>응답 중단</button></div>
 <p class="muted">계정의 구독 한도 또는 보유 크레딧을 사용합니다. 전송한 요청은 회의 종료 후에도 차감될 수 있습니다.</p>
 </div>
 <p id="notice" role="status"></p>
