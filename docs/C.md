@@ -2,7 +2,7 @@
 
 ## 재사용 범위
 
-검토한 [Joinly 소스](https://github.com/joinly-ai/joinly/tree/4ea1259de329aa6965d9fdb806db64a7cdeeb683)는 버전 0.5.4, 마지막 확인 커밋은 2026-09-01이다. MCP의 speak_text는 문장을 다시 합성하고 MeetingSession은 전사 컨트롤러를 시작한다. 대신 [BrowserMeetingProvider](https://github.com/joinly-ai/joinly/blob/4ea1259de329aa6965d9fdb806db64a7cdeeb683/joinly/providers/browser/meeting_provider.py)의 입장 확인과 가상 마이크를 사용한다. 실제 Meet UI 호환성은 미확인이다.
+검토한 [Joinly 소스](https://github.com/joinly-ai/joinly/tree/4ea1259de329aa6965d9fdb806db64a7cdeeb683)는 버전 0.5.4, 마지막 확인 커밋은 2026-09-01이다. MCP의 speak_text는 문장을 다시 합성하고 MeetingSession은 전사 컨트롤러를 시작한다. 대신 [BrowserMeetingProvider](https://github.com/joinly-ai/joinly/blob/4ea1259de329aa6965d9fdb806db64a7cdeeb683/joinly/providers/browser/meeting_provider.py)의 입장 요청과 가상 마이크를 사용한다. Joinly는 대기실도 입장 성공으로 처리하므로 워커가 주최자의 승인 여부를 따로 확인한다(최대 180초). 이 확인은 합성 페이지에서만 시험했다. 실제 Meet UI 호환성은 미확인이다.
 
 호스트 서버는 직접 실행한 단일 Docker Compose 참가자에 입장 정보와 PCM을 표준 입력으로 전달한다. 외부 MCP 포트, 호스트 마이크, 계정 자격 증명, Docker 소켓 공유가 없다. Joinly 기반 이미지에 모델이 포함되지만 전사와 합성 기능을 호출하지 않는다. 개발 서버는 신뢰하는 사용자 한 명의 PC에서만 실행한다.
 
@@ -25,4 +25,6 @@ await window.meetOutput.play(Float32Array.from({length:9600},(_,i)=>0.04*Math.si
 
 - 실제 전사나 별도 수신 장치에서 송출을 확인하지 않았다. 가상 마이크에 전달한 성공 상태는 원격 청취를 보장하지 않는다. 20초 연결 점검은 로컬 프로세스의 생존 확인이고 Meet의 재입장 보장은 없다.
 - 합성 음성이 전사로 되돌아오는 것을 줄이기 위해 송출 중과 직후 700ms는 탭 오디오를 제외한다. 이 구간에 함께 말한 사람의 발언도 제외된다. 전송은 사용자가 별도로 승인한다.
+- Docker 미설치, 실행 중지, 이미지 누락, 입장 거절과 승인 시간 초과를 구분해 표시한다. 이미지는 자동으로 빌드하거나 내려받지 않는다.
+- Ctrl+C, 종료 신호와 터미널 창 닫기에서는 참가자 퇴장과 구독 연결 해제를 기다린 후 종료한다. 강제 종료(SIGKILL)와 전원 차단은 예외다.
 - 화면에서 전사를 중지해도 AI 참가자가 퇴장하지는 않는다. 다른 참가자에게 들리는 음성을 중단하려면 음소거나 퇴장을 사용한다. 이미 원격에 전달된 PCM은 취소할 수 없다.

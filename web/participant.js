@@ -2,6 +2,13 @@
 (() => {
   const $ = id => document.getElementById(id);
   let sid, generation, state="idle", timer, playing, waitStop=Promise.resolve();
+  const joinErrors = {
+    docker_missing:"Docker가 설치되어 있지 않습니다.",
+    docker_stopped:"Docker가 실행 중이 아닙니다. Docker Desktop을 켜고 다시 시도하세요.",
+    image_missing:"참가자 이미지가 없습니다. 먼저 docker compose -f compose.meet.yaml build participant 를 실행하세요.",
+    refused:"주최자가 입장을 거절했거나 응답하지 않았습니다.",
+    timeout:"승인 대기 시간이 지났습니다. 주최자에게 확인한 후 다시 요청하세요."
+  };
   const changed = () => document.dispatchEvent(new Event("meetoutputchange"));
   const active = () => state==="ready" && $("relay").checked;
   function display(next, msg) {
@@ -21,8 +28,9 @@
       headers:{"Content-Type":pcm?"audio/x-pcm":"application/json","X-Local-Meeting":"1",
         "X-Participant-Session":key,"X-Output-Generation":String(generation||0)},
       body:pcm?data:JSON.stringify(data),keepalive:op==="leave"});
-    if (!response.ok || key!==sid) throw Error("participant");
+    if (key!==sid) throw Error("participant");
     const value=await response.json();
+    if (!response.ok) throw Error(value.error || "participant");
     if(key!==sid) throw Error("session");
     if(value.generation) generation=Math.max(value.generation,generation||0);
     return value.state;
@@ -70,13 +78,20 @@
     if (!$("consent").checked) return display("idle","먼저 참석자 동의를 확인하세요.");
     if (!confirm("AI 참가자 입장을 요청할까요? 주최자 승인이 필요할 수 있습니다.")) return;
     const key=sid=crypto.randomUUID().replaceAll("-","");
-    display("joining","입장 및 승인 대기 중");
+    display("joining","입장 요청 중");
+    clearInterval(timer);
+    // Also keeps the server-side watchdog alive while the host decides.
+    timer=setInterval(()=>command("ping").then(now=>{
+      if(sid===key && state==="joining" && now==="waiting")
+        display("joining","대기실 · 주최자의 승인을 기다리는 중");
+    }).catch(()=>{if(sid===key && state!=="joining")leave("봇 연결 끊김");}),5000);
     try {
       await command("join",{url:$("botUrl").value.trim(),name:$("botName").value.trim(),consent:true});
       if (key!==sid) return;
       display("muted","입장 완료 · 음소거");
-      timer=setInterval(()=>command("ping").catch(()=>{if(sid===key)leave("봇 연결 끊김");}),20000);
-    } catch { if(sid===key)leave("입장 실패 · 주소, 승인, Docker 상태를 확인하세요."); }
+    } catch(error) {
+      if(sid===key)leave(joinErrors[error.message] || "입장 실패 · 회의 주소와 게스트 허용 여부를 확인하세요.");
+    }
   };
   $("muteBot").onclick=async()=>{
     const key=sid, mute=state==="ready";

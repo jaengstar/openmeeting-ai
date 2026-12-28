@@ -3,8 +3,47 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import sys
 from contextlib import suppress
+
+
+# Joinly treats the waiting room as joined, but its mute() needs the in-call
+# controls. Wait here until the host has actually admitted the participant.
+LOBBY = ("div >> text=/asking to be let in/i", '[aria-label^="someone lets you in" i]')
+REFUSED = "text=/can.t join this|denied your request|no one responded/i"
+
+
+class Refused(Exception):
+    pass
+
+
+async def shown(locator):
+    return await locator.count() > 0 and await locator.first.is_visible()
+
+
+async def admitted(page, waiting, limit=180, poll=.5):
+    leave = page.get_by_role("button", name=re.compile("leave", re.IGNORECASE))
+    mic = page.get_by_role("button", name=re.compile(r"^turn (on|off) mic", re.IGNORECASE))
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + limit
+    told = False
+    while clock() < deadline:
+        if await shown(page.locator(REFUSED)):
+            raise Refused
+        lobby = any([await shown(page.locator(x)) for x in LOBBY])
+        if not lobby and await shown(leave) and await shown(mic):
+            return
+        if lobby and not told:
+            told = True
+            waiting()
+        await asyncio.sleep(poll)
+    raise TimeoutError
+
+
+async def admit_provider(provider, waiting):
+    # The pinned Joinly commit exposes no public page or admission state.
+    await admitted(provider._page, waiting)
 
 
 async def play(provider, data, rate):
@@ -19,11 +58,28 @@ async def play(provider, data, rate):
     await asyncio.sleep(.12)
 
 
-async def run(provider, read, emit):
-    task = None
+async def run(provider, read, emit, admit=admit_provider):
+    task = entering = None
     volume_on = False
-    joined = False
+    joined = in_page = False
     generation = 0
+
+    # Runs beside the reader so that EOF or leave can end a long lobby wait.
+    async def enter(job, url, name):
+        nonlocal joined, in_page
+        try:
+            await asyncio.wait_for(provider.join(url=url, name=name), 90)
+            in_page = True
+            await admit(provider, lambda: emit(job, "waiting"))
+            await provider.mute()
+            joined = True
+            emit(job, "muted")
+        except Refused:
+            emit(job, "refused")
+        except TimeoutError:
+            emit(job, "timeout")
+        except Exception:
+            emit(job, "error")
 
     async def audio(job, data, rate):
         try:
@@ -47,11 +103,8 @@ async def run(provider, read, emit):
             if not msg:
                 break
             op, job = msg["op"], msg["id"]
-            if op == "join" and not joined:
-                await asyncio.wait_for(provider.join(url=msg["url"], name=msg["name"]), 90)
-                joined = True
-                await provider.mute()
-                emit(job, "muted")
+            if op == "join" and entering is None:
+                entering = asyncio.create_task(enter(job, msg["url"], msg["name"]))
             elif op == "leave":
                 await stop()
                 emit(job, "leaving")
@@ -78,7 +131,11 @@ async def run(provider, read, emit):
                 emit(job, "error")
     finally:
         await stop()
-        if joined:
+        if entering and not entering.done():
+            entering.cancel()
+            with suppress(asyncio.CancelledError):
+                await entering
+        if in_page:
             with suppress(Exception):
                 await asyncio.wait_for(provider.leave(), 4)
 

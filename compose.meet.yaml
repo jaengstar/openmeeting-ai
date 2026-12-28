@@ -1,5 +1,7 @@
 services:
   participant:
+    image: openmeeting-ai-participant:joinly-4ea1259d
+    pull_policy: never  # Built locally only. Never fetch this name from a registry.
     build:
       context: https://github.com/joinly-ai/joinly.git#4ea1259de329aa6965d9fdb806db64a7cdeeb683
       dockerfile: docker/Dockerfile

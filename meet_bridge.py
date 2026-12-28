@@ -1,6 +1,7 @@
 """Loopback-only, single-participant Joinly bridge. No shell or published ports."""
 import base64
 import json
+import os
 import queue
 import re
 import secrets
@@ -10,6 +11,34 @@ import time
 from pathlib import Path
 
 COMPOSE = Path(__file__).with_name("compose.meet.yaml")
+IMAGE = "openmeeting-ai-participant:joinly-4ea1259d"
+# The worker allows 90 s to open Meet and 180 s for the host to admit.
+WAIT = {"join": 290, "play": 40}
+
+
+class Failure(ValueError):
+    """Stable codes that the local page can explain."""
+
+
+def preflight():
+    """Fail before compose tries a multi-GB build inside the join timeout."""
+    try:
+        result = subprocess.run(["docker", "image", "inspect", IMAGE], timeout=15,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE)
+    except FileNotFoundError:
+        raise Failure("docker_missing") from None
+    except (OSError, subprocess.TimeoutExpired):
+        raise Failure("docker_stopped") from None
+    if result.returncode:
+        missing = b"no such image" in result.stderr.lower()
+        raise Failure("image_missing" if missing else "docker_stopped")
+
+
+def detached():
+    if os.name == "nt":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
 
 
 class Bridge:
@@ -29,15 +58,20 @@ class Bridge:
                 if line.startswith(b"OM:"):
                     job, status = json.loads(line[3:])
                     with self.lock:
-                        if job in self.pending:
+                        if job not in self.pending:
+                            continue
+                        if status == "waiting":
+                            self.state = "waiting"
+                        else:
                             self.pending[job].put(status)
         finally:
-            with self.lock:
-                if self.worker is proc:
-                    self.close()
+            self.close(proc=proc)
 
-    def close(self):
+    def close(self, sid=None, proc=None):
+        """End the session, optionally only if it is still the given one."""
         with self.lock:
+            if (sid and self.session != sid) or (proc and self.worker is not proc):
+                return
             proc, self.worker = self.worker, None
             self.session = None
             self.state = "idle"
@@ -45,10 +79,11 @@ class Bridge:
             for channel in self.pending.values():
                 channel.put("error")
             self.pending.clear()
+        # Outside the lock: leaving Meet cleanly can take several seconds.
         if proc:
             try:
                 proc.stdin.close()
-                proc.wait(timeout=7)
+                proc.wait(timeout=12)
             except (OSError, subprocess.TimeoutExpired):
                 proc.kill()
                 proc.wait()
@@ -64,20 +99,29 @@ class Bridge:
             with self.lock:
                 if self.session != sid:
                     return
-                if time.monotonic() - self.last_seen > 120:
-                    self.close()
-                    return
+                expired = time.monotonic() - self.last_seen > 120
+            if expired:
+                return self.close(sid)
 
     def _start(self):
         name = "openmeeting-" + secrets.token_hex(12)
         proc = subprocess.Popen(["docker","compose","-f",str(COMPOSE),"run","--rm","-T",
                                  "--name",name,"--no-deps","participant"],
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                                # Ctrl+C must reach the server first, which then leaves Meet.
+                                **detached())
         proc.container = name
         self.worker = proc
         threading.Thread(target=self._reader,args=(proc,),daemon=True).start()
 
     def call(self, op, sid, data, generation=0):
+        if op == "leave":
+            if not sid or sid != self.session:
+                raise ValueError()
+            self.close(sid)
+            return {"state":"idle"}
+        if op == "join" and self.mode == "docker":
+            preflight()
         with self.lock:
             if op == "join":
                 if self.session or not re.fullmatch(r"[a-f0-9]{32}",sid):
@@ -96,9 +140,6 @@ class Bridge:
                 payload = {"url":data["url"],"name":data["name"].strip()+" · AI"}
             elif sid != self.session or not sid:
                 raise ValueError()
-            elif op == "leave":
-                self.close()
-                return {"state":"idle"}
             elif op == "ping":
                 self.last_seen = time.monotonic()
                 return {"state":self.state}
@@ -129,15 +170,16 @@ class Bridge:
                     raise
         if self.mode != "mock":
             try:
-                status = channel.get(timeout={"join":110,"play":40}.get(op,8))
+                status = channel.get(timeout=WAIT.get(op,8))
             except queue.Empty:
-                with self.lock:
-                    if self.session == sid:
-                        self.close()
-                raise ValueError() from None
+                self.close(sid)
+                raise Failure("timeout") from None
             finally:
                 with self.lock:
                     self.pending.pop(job,None)
+        if op == "join" and status != "muted":
+            self.close(sid)
+            raise Failure(status if status in ("refused","timeout") else "join")
         with self.lock:
             if sid != self.session or version != self.generation or status in ("stopped","error"):
                 raise ValueError()
@@ -166,6 +208,8 @@ def handle(http):
         else:
             raise ValueError()
         result = bridge.call(op,sid,data,int(http.headers.get("X-Output-Generation",0)))
+    except Failure as exc:
+        return http.reply({"error":str(exc)},409)
     except (KeyError,ValueError,TypeError,OSError,RecursionError):
         return http.reply({"error":"participant"},409)
     return http.reply(result)
