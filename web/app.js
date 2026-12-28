@@ -1,7 +1,7 @@
 "use strict";
 const el = id => document.getElementById(id);
 const meeting = new Meet.LocalMeeting();
-let excluded = [], available = false, stream, recorder, epoch = 0, busy = false, req;
+let excluded = [], available = false, stream, epoch = 0, busy = false, req;
 const empty = () => { el("picks").replaceChildren(); el("out").value = ""; el("copy").disabled = true;
   el("hint").textContent = el("compare").textContent = "";
   el("base").textContent = el("total").textContent = "0 B"; el("extra").textContent = "+0 B"; };
@@ -38,20 +38,82 @@ function preview() {
     el("picks").append(button);
   }
   if (!p.picks.length && el("mode").value !== "off")
-    el("hint").textContent = p.skipped ? "한도 때문에 발췌를 생략했습니다." : "관련 발언이 없어 질문만 복사됩니다.";
+    el("hint").textContent = p.skipped ? "한도 때문에 발췌를 생략했습니다." : "관련 발언이 없어 질문만 준비합니다.";
   if (p.manual && p.manual < p.input) el("hint").textContent = "질문 자체가 비교문보다 깁니다.";
   el("copy").disabled = false;
+}
+let audioCtx, node;
+const queue = [];
+let completed = 0, lost = 0, delays = [];
+function metrics() {
+  const sorted = [...delays].sort((a,b)=>a-b);
+  const pct = k=>Math.round(sorted[Math.ceil(sorted.length*k)-1]||0);
+  el("audioStats").textContent = "처리 " + completed + " · 누락 " + lost +
+    " · 대기 " + queue.length + " · 최근 발화 지연 추정 p50 / p95 " + pct(.5) + " / " + pct(.95) + " ms";
 }
 function stop() {
   epoch++;
   req?.abort(); req = null; busy = false;
-  if (recorder?.state === "recording") recorder.stop();
+  queue.length = 0;
+  node?.disconnect(); node = null;
+  audioCtx?.close(); audioCtx = null;
   stream?.getTracks().forEach(t=>t.stop());
-  stream = recorder = null;
+  stream = null;
   el("listen").textContent = "탭 음성 전사 시작";
+  metrics();
+}
+async function drain(token) {
+  if (busy || token !== epoch) return;
+  busy = true;
+  try {
+    while (queue.length && token === epoch) {
+      const {pcm, end} = queue.shift();
+      metrics();
+      req = new AbortController();
+      const res = await fetch("/stt", {method:"POST", body:pcm, signal:req.signal,
+        headers:{"Content-Type":"audio/x-pcm","X-Local-Meeting":"1"}});
+      if (token !== epoch) return;
+      if (res.status === 429) {lost++;metrics();continue;}
+      if (!res.ok) throw Error();
+      const {text} = await res.json();
+      if (token !== epoch) return;
+      completed++;
+      delays.push(performance.now()-end);
+      if (delays.length > 200) delays.shift();
+      if (text) {meeting.add(text);renderLog();}
+      metrics();
+    }
+  } catch {
+    if (token === epoch) {
+      lost += queue.length + 1; stop();
+      el("status").textContent = "전사 오류로 중지했습니다. 로컬 전사기를 확인하세요.";
+    }
+  } finally { if (token === epoch) busy=false; }
+}
+async function capture(token) {
+  const ctx = audioCtx = new AudioContext({sampleRate:16000});
+  await ctx.resume();
+  if (token !== epoch) return;
+  await ctx.audioWorklet.addModule("/voice.js");
+  if (token !== epoch) return;
+  node = new AudioWorkletNode(ctx,"meeting-gate",{channelCountMode:"explicit",channelCount:1});
+  node.port.onmessage = ({data})=>{
+    if (token !== epoch) return;
+    if (queue.length >= 3) {lost++;metrics();return;}
+    queue.push({pcm:data.pcm, end:performance.now()-data.tailMs});
+    metrics();
+    drain(token);
+  };
+  node.onprocessorerror = ()=>{
+    if (token === epoch) {stop();el("status").textContent="오디오 처리 중단. 탭을 다시 선택하세요.";}
+  };
+  ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(node);
+  // Worklet output is always silence. Do not replay the remote speakers.
+  node.connect(ctx.destination);
 }
 function reset() {
-  stop(); meeting.end(); excluded = [];
+  document.dispatchEvent(new Event("meetingend"));
+  stop(); completed = lost = 0; delays=[]; metrics(); meeting.end(); excluded = [];
   for (const id of ["notes","manual","question"]) el(id).value = "";
   el("mode").value = "lean"; el("consent").checked = false;
   el("status").textContent = ""; empty(); controls(); renderLog();
@@ -76,35 +138,10 @@ el("add").onclick = () => { meeting.add(el("notes").value); el("notes").value = 
 for (const id of ["question","mode","manual"]) el(id).oninput = refresh;
 el("refresh").onclick = refresh;
 el("copy").onclick = async () => {
-  try { await navigator.clipboard.writeText(el("out").value); el("hint").textContent = "복사했습니다. 외부 AI에는 아직 보내지 않았습니다."; }
+  try { await navigator.clipboard.writeText(el("out").value); el("hint").textContent = "복사했습니다. 복사 동작은 AI를 호출하지 않습니다."; }
   catch {el("out").select();el("hint").textContent="선택된 문장을 직접 복사하세요.";}
 };
 
-// Each chunk is a complete WebM file. Never queue unbounded meeting audio.
-function capture(token) {
-  if (token !== epoch || !stream) return;
-  const audio = new MediaStream(stream.getAudioTracks());
-  const r = recorder = new MediaRecorder(audio, {mimeType:"audio/webm;codecs=opus"});
-  r.ondataavailable = async e => {
-    if (token !== epoch || !e.data.size) return;
-    if (busy) { el("status").textContent = "처리가 늦어 한 구간을 건너뛰었습니다."; return; }
-    busy = true; req = new AbortController();
-    try {
-      const res = await fetch("/stt", {method:"POST", body:e.data, signal:req.signal,headers:{"X-Local-Meeting":"1"}});
-      if (!res.ok) throw Error();
-      const {text} = await res.json();
-      if (token !== epoch) return;
-      if (text) { meeting.add(text); renderLog(); }
-      el("status").textContent = "전사 중 · 질문 작성 중에는 최신 발언 반영을 눌러 갱신하세요.";
-    } catch {
-      if (token === epoch) { stop(); el("status").textContent = "전사기 연결 실패로 공유를 멈췄습니다."; }
-    } finally { if (token === epoch) busy=false; }
-  };
-  r.onstop = () => { if (token === epoch) capture(token); };
-  r.onerror = () => { if (token === epoch) {stop(); el("status").textContent="오디오 장치를 확인하세요.";} };
-  r.start();
-  setTimeout(() => { if (r.state === "recording") r.stop(); }, 5500);
-}
 el("listen").onclick = async () => {
   if (stream) { stop(); el("status").textContent = "전사 중지"; return; }
   const token = ++epoch;
@@ -116,14 +153,14 @@ el("listen").onclick = async () => {
     s.getTracks().forEach(t => t.onended = () => { if (token === epoch) {stop(); el("status").textContent = "공유 종료";} });
     el("listen").textContent="전사 중지";
     el("status").textContent="선택한 탭 음성 전사 중 · 영상은 처리하지 않습니다.";
-    capture(token);
+    await capture(token);
   } catch { if (token === epoch) {stop(); el("status").textContent="Chrome에서 Meet 탭을 선택하고 탭 오디오 공유를 켜세요.";} }
 };
 async function check() {
   try {
     if (location.hostname !== "127.0.0.1") throw Error();
     const s = await (await fetch("/health")).json();
-    available = s.stt && MediaRecorder.isTypeSupported("audio/webm;codecs=opus");
+    available = s.stt && !!window.AudioWorkletNode;
   } catch {available = false;}
   el("engine").textContent = available ? "로컬 전사기 준비됨" : "수동 입력 모드";
   controls();

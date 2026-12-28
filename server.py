@@ -1,13 +1,17 @@
 """Single-user loopback server. Only accept audio from the local project page."""
 import argparse
+import secrets
+from urllib.parse import parse_qs, urlsplit
 import io
+import wave
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent / "web"
-ASSETS = {"/": ("index.html", "text/html"), "/context.js": ("context.js", "text/javascript"),
+ASSETS = {"/plan.js": ("plan.js", "text/javascript"),
+          "/voice.js": ("voice.js", "text/javascript"), "/": ("index.html", "text/html"), "/context.js": ("context.js", "text/javascript"),
           "/app.js": ("app.js", "text/javascript")}
 
 
@@ -22,9 +26,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
-                         "style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; "
+                         "style-src 'unsafe-inline'; connect-src 'self'; worker-src 'self'; frame-ancestors 'none'; "
                          "base-uri 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(data)
@@ -32,6 +37,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get("Host") != self.server.host:
             return self.reply({}, 403)
+        if self.path.startswith("/auth/callback?") and self.server.plan:
+            return self.callback()
         if self.path == "/health":
             return self.reply({"stt": self.server.transcribe is not None})
         if self.path not in ASSETS:
@@ -39,18 +46,78 @@ class Handler(BaseHTTPRequestHandler):
         name, mime = ASSETS[self.path]
         self.reply((WEB / name).read_bytes(), mime=mime)
 
+    def callback(self):
+        from chatgpt import Problem
+        plan = self.server.plan
+        if not plan or not plan.lock.acquire(blocking=False):
+            return self.reply({}, 409)
+        try:
+            values = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=20)
+            if any(len(v) != 1 for v in values.values()):
+                raise Problem("state")
+            plan.callback({k: v[0] for k,v in values.items()})
+            message = "연결되었습니다. 이 창을 닫고 OpenMeeting AI로 돌아가세요."
+        except Problem as exc:
+            message = "연결하지 못했습니다. 앱에서 권한과 계정을 확인하고 다시 시도하세요. (" + str(exc) + ")"
+        except Exception:
+            message = "로그인 응답을 확인할 수 없습니다. 앱에서 다시 연결하세요."
+        finally:
+            plan.lock.release()
+        self.reply(message.encode(), mime="text/plain")
+
+    def plan_request(self):
+        plan = self.server.plan
+        if not plan or not secrets.compare_digest(self.headers.get("X-Meeting-Key",""),plan.key):
+            return self.reply({},403)
+        from chatgpt import Problem
+        if not plan.lock.acquire(blocking=False):
+            return self.reply({"error":"busy"},409)
+        streaming = False
+        try:
+            length = int(self.headers.get("Content-Length","0"))
+            if not 0 < length <= 32768 or self.headers.get_content_type() != "application/json":
+                return self.reply({},400)
+            self.connection.settimeout(8)
+            params = json.loads(self.rfile.read(length))
+            command = self.path[6:]
+            if command != "ask":
+                return self.reply(plan.execute(command,params))
+            if params.get("confirmed") is not True:
+                return self.reply({},400)
+            self.send_response(200)
+            self.send_header("Content-Type","application/x-ndjson")
+            self.send_header("Cache-Control","no-store")
+            self.end_headers()
+            streaming = True
+            for item in plan.ask(params["model"], params["prompt"], params["ticket"]):
+                self.wfile.write(json.dumps(item).encode() + b"\n")
+        except (BrokenPipeError,ConnectionResetError):
+            pass
+        except Exception as exc:
+            error = {"error": str(exc) if isinstance(exc,Problem) else "provider"}
+            if streaming:
+                self.wfile.write(json.dumps(error).encode() + b"\n")
+            else:
+                self.reply(error,400)
+        finally:
+            plan.lock.release()
+
     def do_POST(self):
-        if (self.path != "/stt" or self.headers.get("Host") != self.server.host
+        if (self.headers.get("Host") != self.server.host
                 or self.headers.get("Origin") != "http://" + self.server.host
                 or self.headers.get("X-Local-Meeting") != "1"):
             return self.reply({}, 403)
+        if self.path.startswith("/plan/"):
+            return self.plan_request()
+        if self.path != "/stt":
+            return self.reply({},404)
         if self.server.transcribe is None:
             return self.reply({}, 503)
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return self.reply({}, 400)
-        if self.headers.get_content_type() != "audio/webm" or not 0 < length <= 512_000:
+        if self.headers.get_content_type() != "audio/x-pcm" or length % 2 or not 0 < length <= 256_000:
             return self.reply({}, 400)
         if not self.server.lock.acquire(blocking=False):
             return self.reply({}, 429)
@@ -59,7 +126,11 @@ class Handler(BaseHTTPRequestHandler):
             blob = self.rfile.read(length)
             if len(blob) != length:
                 return self.reply({}, 400)
-            text = self.server.transcribe(blob)
+            audio = io.BytesIO()
+            with wave.open(audio,"wb") as wav:
+                wav.setparams((1, 2, 16000, 0, "NONE", ""))
+                wav.writeframes(blob)
+            text = self.server.transcribe(audio.getvalue())
         except Exception:
             return self.reply({}, 422)
         finally:
@@ -71,6 +142,7 @@ def make_server(port, transcribe=None):
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.host = f"127.0.0.1:{server.server_port}"
     server.transcribe = transcribe
+    server.plan = None
     server.lock = threading.Lock()
     return server
 
@@ -91,10 +163,25 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--model", help="Path to a pre-downloaded faster-whisper model")
+    parser.add_argument("--chatgpt", action="store_true", help="Enable optional ChatGPT plan integration")
     args = parser.parse_args()
     with make_server(args.port, local_whisper(args.model) if args.model else None) as server:
-        print("http://" + server.host, flush=True)
+        url = "http://" + server.host
+        if args.chatgpt:
+            import webbrowser
+            from chatgpt import Plan
+            server.plan = Plan(server.host)
+            if not webbrowser.open(url + "/#connect=" + server.plan.key):
+                raise SystemExit("Open this mode on a desktop with a default browser.")
+            print("ChatGPT 연결은 자동으로 열린 탭에서만 사용할 수 있습니다.", flush=True)
+        print(url, flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+        finally:
+            if server.plan:
+                with server.plan.lock:
+                    if server.plan.logout().get("warning"):
+                        print("ChatGPT 설정에서 연결 해제 상태를 확인하세요.")
+                    server.plan.client.close()
