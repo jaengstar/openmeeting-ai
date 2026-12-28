@@ -12,7 +12,7 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {"/plan.js": ("plan.js", "text/javascript"),
-          "/voice.js": ("voice.js", "text/javascript"), "/": ("index.html", "text/html"), "/context.js": ("context.js", "text/javascript"),
+          "/voice.js": ("voice.js", "text/javascript"), "/": ("index.html", "text/html"), "/context.js": ("context.bundle.js", "text/javascript"),
           "/app.js": ("app.js", "text/javascript")}
 
 
@@ -187,6 +187,8 @@ if __name__ == "__main__":
     parser.add_argument("--model", help="Path to a pre-downloaded faster-whisper model")
     parser.add_argument("--chatgpt", action="store_true", help="Enable optional ChatGPT plan integration")
     args = parser.parse_args()
+    if not (WEB / "context.bundle.js").is_file():
+        parser.error("Run npm ci and npm run build before starting the server.")
     with make_server(args.port, local_whisper(args.model) if args.model else None) as server:
         url = "http://" + server.host
         if args.chatgpt:

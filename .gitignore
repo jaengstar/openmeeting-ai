@@ -12,3 +12,5 @@ models/
 recordings/
 private-fixtures/
 *.local.json
+node_modules/
+/web/context.bundle.js

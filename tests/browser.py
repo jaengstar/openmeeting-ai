@@ -11,7 +11,7 @@ calls = []
 def fake_stt(data):
     assert data.startswith(b'RIFF')
     calls.append(len(data))
-    return "주문 검증은 수요일입니다."
+    return "주문 검증은 수요일입니다." if len(calls)==1 else "배포 일정은 목요일로 변경됐습니다."
 
 with make_server(0, fake_stt) as server, sync_playwright() as p:
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -21,22 +21,32 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     page.on("pageerror",lambda e: errors.append(str(e)))
     url="http://"+server.host
     page.on("request", lambda r: external.append(r.url) if not r.url.startswith(url+"/") else None)
-    page.add_init_script("""navigator.mediaDevices.getDisplayMedia=async () => {
+    synthetic = """navigator.mediaDevices.getDisplayMedia=async () => {
       const sound = new AudioContext();
       const oscillator=sound.createOscillator(), sink=sound.createMediaStreamDestination();
       oscillator.connect(sink); oscillator.start(); oscillator.stop(sound.currentTime+1);
       const video=document.createElement("canvas").captureStream(1).getVideoTracks()[0];
       video.getSettings=()=>({displaySurface:"browser"});
       return new MediaStream([video,...sink.stream.getTracks()]);
-    }""")
+    }"""
+    page.add_init_script(synthetic)
     page.goto(url)
     page.click("#example")
     assert "민지" in page.input_value("#out")
+    assert page.inner_text("#total") == "20 토큰"
+    assert "+12 토큰" == page.inner_text("#extra")
+    page.select_option("#target", "gpt-4")
+    assert page.inner_text("#total") == "38 토큰"
+    page.select_option("#target", "gpt-4o")
     page.click("#copy")
     assert page.evaluate("navigator.clipboard.readText()") == page.input_value("#out")
+    page.check("#continuing")
+    assert page.input_value("#out") == page.input_value("#question")
+    assert "이미 복사" in page.inner_text("#hint")
+    page.uncheck("#continuing")
     page.click("#picks button")
     assert "민지" not in page.input_value("#out")
-    page.select_option("#mode","off")
+    page.select_option("#mode","direct")
     assert page.input_value("#out")==page.input_value("#question")
     page.click("#clear")
     assert not page.input_value("#out") and not page.inner_text("#log")
@@ -72,7 +82,7 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
             assert action == "state"
             if not self.active:
                 return dict(active=None, accounts={}, models={}, requests=0)
-            return dict(active=self.active,accounts={self.active:"mock"},models={"test-model":"모의 모델"},
+            return dict(active=self.active,accounts={self.active:"mock"},models={"test-model":"모의 모델","gpt-4":"GPT-4"},
                         ticket="demo",requests=len(self.prompts))
         def ask(self, model, prompt, ticket):
             assert model=="test-model" and ticket=="demo"
@@ -86,6 +96,7 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
             yield {"done":True,"input":12,"output":3}
     server.plan = FakePlan()
     demo = b.new_page()
+    demo.add_init_script(synthetic)
     demo.on("pageerror",lambda e: errors.append(str(e)))
     demo.on("request", lambda r: external.append(r.url) if not r.url.startswith(url+"/") else None)
     demo.once("dialog", lambda d: d.accept())
@@ -93,12 +104,34 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     demo.locator("#ask").wait_for()
     assert "#connect" not in demo.url
     demo.check("#consent")
-    demo.fill("#notes","일정은 수요일입니다.\n비공개 자료가 있습니다.")
+    demo.fill("#notes","배포 일정은 월요일입니다.\n배포 담당자는 민지입니다.\n비공개 자료가 있습니다.")
     demo.click("#add")
-    demo.fill("#question","일정은 언제야?")
+    demo.fill("#question","최신 배포 일정과 담당자는 누구야?")
+    assert "월요일" in demo.input_value("#out")
+    demo.click("#listen")
+    demo.get_by_text("목요일로 변경",exact=False).last.wait_for(timeout=12000)
+    assert not server.plan.prompts and "0회" in demo.inner_text("#state")
+    demo.click("#refresh")
+    assert demo.is_hidden("#localOptions")
+    assert "미등록" in demo.inner_text("#compare")
+    demo.select_option("#models","gpt-4")
+    assert "cl100k_base" in demo.inner_text("#compare")
+    demo.select_option("#models","test-model")
+    assert "o200k_base" in demo.inner_text("#compare")
     prompt = demo.input_value("#out")
-    assert "수요일" in prompt and "비공개" not in prompt
-    demo.once("dialog", lambda d: d.dismiss())
+    assert prompt == "배포 담당자는 민지입니다.\n배포 일정은 목요일로 변경됐습니다.\n최신 배포 일정과 담당자는 누구야?"
+    def cancel(d):
+        assert demo_total in d.message and prompt in d.message
+        d.dismiss()
+    demo.click("summary")
+    demo.fill("#manual", "짧게")
+    assert demo.is_disabled("#copy")
+    demo.click("#ask")
+    assert not server.plan.prompts and "한도" in demo.inner_text("#notice")
+    demo.fill("#manual", "")
+    assert demo.input_value("#out") == prompt
+    demo_total = demo.inner_text("#total")
+    demo.once("dialog", cancel)
     demo.click("#ask")
     assert not server.plan.prompts
     demo.once("dialog", lambda d: d.accept())
@@ -107,6 +140,16 @@ with make_server(0, fake_stt) as server, sync_playwright() as p:
     assert demo.inner_text("#answer")=="테스트 응답"
     assert server.plan.prompts==[prompt]
     demo.locator('#ask:disabled').wait_for(timeout=3000)
+    demo.get_by_text("현재 연결의 GPT 요청 1회").wait_for(timeout=3000)
+    assert "입력 12 · 출력 3" in demo.inner_text("#usage")
+    demo.click("#clear")
+    assert not demo.inner_text("#log") and not demo.inner_text("#usage")
+    assert not demo.inner_text("#answer") and not demo.input_value("#out")
+    assert demo.is_visible("#logout") and demo.inner_text("#listen")=="탭 음성 전사 시작"
+    assert server.plan.prompts == [prompt]
+    demo.check("#consent")
+    demo.fill("#notes","계정 전환 이전 기록")
+    demo.click("#add")
     demo.fill("#question","새 질문")
     demo.locator('#ask:enabled').wait_for(timeout=3000)
     server.plan.active = "other"

@@ -55,6 +55,7 @@
     el("state").textContent = "현재 연결의 GPT 요청 " + data.requests + "회";
     el("signed").hidden = !ticket;
     el("logout").hidden = !active;
+    el("localOptions").hidden = !!active;
     el("accounts").disabled = el("login").hidden = !!active;
     el("grant").hidden = data.blocked !== "scope";
     el("resume").hidden = !["limit","models"].includes(data.blocked);
@@ -65,6 +66,7 @@
     const previous = el("models").value;
     fill(el("models"),data.models);
     if (!changed && Object.hasOwn(data.models,previous)) el("models").value = previous;
+    if (changed || previous !== el("models").value) preview();
     controls();
     if (!data.pending && timer) {
       clearInterval(timer);
@@ -98,6 +100,7 @@
       },1800);
     } catch (ex) {popup.close(); report(ex);}
   }
+  el("models").onchange = preview;
   el("login").onclick = () => login("login");
   el("grant").onclick = () => login("consent");
   el("resume").onclick = async () => {
@@ -145,7 +148,12 @@
     if (!meeting.active || !prompt.trim()) return notice("먼저 질문을 준비하세요.");
     if (Meet.size(prompt)>6000) return report(Error("prompt"));
     const model = el("models").value;
-    if (!confirm("선택한 모델에 아래 내용만 1회 보내시겠습니까? 구독 사용량이 차감될 수 있습니다.\n\n"+prompt)) return;
+    if (prepared?.model !== model || prepared.prompt !== prompt) {
+      preview();
+      return notice("모델과 미리보기를 다시 확인하세요.");
+    }
+    if (prepared.skipped) return notice("발췌 한도를 늘리거나 Direct를 선택하세요.");
+    if (!confirm(model+" · 예상 입력 "+prepared.total+" 토큰 (본문)\n아래 내용만 1회 보내시겠습니까? 구독 사용량이 차감될 수 있습니다.\n\n"+prompt)) return;
     revision++;
     attempt = {ticket, stopped:false};
     submitted = true;

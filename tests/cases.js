@@ -1,44 +1,52 @@
-// Three reference questions in each of ten synthetic meetings.
-// Each item has a transcript, a user question, the minimal handwritten context and a required fact.
+"use strict";
+const assert = require("node:assert/strict");
+const meetings = require("./meetings.js");
+const {documentFor, bm25, words} = require("../web/search.js");
+const legacy = require("./legacy.js");
 require("../web/context.js");
-const topics = [
-  ["결제", "민지", "목요일", "35만원"], ["보안", "준호", "금요일", "12만원"],
-  ["마케팅", "미영", "수요일", "80만원"], ["디자인", "수진", "월요일", "42만원"],
-  ["배송", "지우", "화요일", "16만원"], ["통관", "현아", "금요일", "58만원"],
-  ["촬영", "주영", "월요일", "90만원"], ["인프라", "선우", "목요일", "45만원"],
-  ["번역", "다현", "화요일", "30만원"], ["채용", "유진", "수요일", "23만원"]
-];
-const examples = [];
-for (let index=0; index<topics.length; index++) {
-  const [topic,owner,day,amount] = topics[index];
-  const other = topics[(index+1)%topics.length][0];
-  const m = new Meet.LocalMeeting();
-  m.start(true);
-  const lines = [
-    topic+" 담당자는 "+owner+"입니다.",
-    topic+" 시연일은 "+day+"입니다.",
-    topic+" 예산은 "+amount+"입니다."
-  ];
-  m.add(topic+" 시연일은 일요일입니다.");
-  m.add(other+" 담당자는 길동입니다.");
-  for (const line of lines) m.add(line);
-  m.add(other+" 예산은 99만원입니다.");
-  m.add("다음 회의 때 의견을 모읍시다.");
-  const refs = [
-    [topic+" 담당자는 누구야?",owner],
-    [topic+" 시연일은 언제로 바뀌었어?",day],
-    [topic+" 예산이 얼마야?",amount]
-  ];
-  refs.forEach(([question,fact],i) => {
-    const answer = m.preview(question);
-    examples.push({manual:lines[i]+"\n"+question, auto:answer.prompt, fact,
-      hit:answer.picks.some(x=>x.body.includes(fact))});
-  });
+
+function evaluate(model="gpt-4o",mode="eco") {
+  const cases = [];
+  for (const {lines,questions} of meetings) {
+    const old = new legacy.LocalMeeting(), m = new Meet.LocalMeeting();
+    for (const index of [old,m]) {
+      index.start(true);
+      index.add(lines.join("\n"));
+      assert.deepEqual(index.lines.map(x=>x.body), lines);
+    }
+    const docs = m.lines.map(line=>documentFor(line));
+    for (const [question, background, gold] of questions) {
+      const manual = [background,question].filter(Boolean).join("\n");
+      const reference = [...gold.map(i=>lines[i-1]),question].join("\n");
+      const before = old.preview(question);
+      // Isolate lexical BM25 top-1 from attribute, correction, and budget rules.
+      const score = bm25(docs,words(question.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim()));
+      const top = docs.map(d=>({line:d.line,score:score(d)})).sort((a,b)=>b.score-a.score || b.line.id-a.line.id)[0];
+      const topHit = top.score>0 && top.line.id===gold[0];
+      const p = m.preview(question,{mode,model});
+      assert.ok(p.extra<=Meet.budgets[mode] && p.total===Meet.count(p.prompt,model));
+      cases.push({question,manual,reference,full:lines.join("\n")+"\n"+question,
+        single:gold.length===1,topHit,legacy:before.prompt,auto:p.prompt,input:p.input,total:p.total,extra:p.extra,
+        fullTokens:p.full,hit:p.prompt===reference,oldHit:before.prompt===reference,skipped:p.skipped});
+    }
+  }
+  return cases;
 }
-if (process.argv.includes("--text")) console.log(JSON.stringify(examples));
-else {
-  const errors=examples.filter(x=>!x.hit);
-  console.log("Fact hits:",examples.length-errors.length,"/",examples.length);
-  if (errors.length) console.log(errors.slice(0,3));
-  if (errors.length > 3) process.exitCode=1;
+module.exports = {evaluate,meetings};
+
+if (require.main===module) {
+  const cases = evaluate(process.argv[3],process.argv[4]);
+  if (process.argv.includes("--text")) console.log(JSON.stringify(cases));
+  else {
+    const facts = cases.filter(c=>c.question!==c.reference);
+    const single = facts.filter(c=>c.single);
+    console.log("Single-line questions", single.length,"legacy",single.filter(c=>c.oldHit).length,
+      "lexical BM25",single.filter(c=>c.topHit).length,"BM25 + rules",single.filter(c=>c.hit).length);
+    const misses = facts.filter(c=>!c.hit);
+    console.log(meetings.length,"meetings,",cases.length,"questions. Exact evidence:",
+      "legacy",facts.filter(c=>c.oldHit).length,"BM25 + rules",facts.length-misses.length,"/",facts.length);
+    for (const c of cases.filter(c=>!c.hit)) console.log(c.question, "=>",c.auto.split("\n").slice(0,-1),"expected",c.reference.split("\n").slice(0,-1));
+    assert.ok(meetings.length>=20 && facts.length>=100 && misses.length<=facts.length*0.10);
+    assert.ok(cases.every(c=>c.question!==c.reference || c.hit));
+  }
 }
